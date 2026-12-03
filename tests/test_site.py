@@ -355,7 +355,7 @@ def test_one_bad_page_does_not_fail_order(site, monkeypatch):
 
 def test_drawings_page_and_prefill(site):
     client, *_ = site
-    html = client.get("/drawings").text
-    assert "Feel your child" in html and 'href="/?for=drawing#order"' in html and "drawing-pair.png" in html
+    html = client.get("/").text
+    assert 'id="drawings"' in html and "Feel your child" in html and 'href="/?for=drawing#order"' in html
     assert "A drawing by my child" in client.get("/?for=drawing").text
-    assert "/drawings" in client.get("/sitemap.xml").text
+    assert client.get("/drawings", follow_redirects=False).headers["location"] == "/#drawings"

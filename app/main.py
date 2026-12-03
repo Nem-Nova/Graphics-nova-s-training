@@ -140,21 +140,9 @@ def home(request: Request):
     return index_page(request)
 
 
-@app.get("/drawings", response_class=HTMLResponse)
-def drawings(request: Request):
-    return page(request, "drawings.html", schema=drawings_ld())
-
-
-def drawings_ld():
-    return {"@context": "https://schema.org", "@type": "Service",
-            "@id": f"{config.PUBLIC_URL}/drawings#service",
-            "name": "Tactile copies of children's drawings",
-            "serviceType": "Tactile graphics of children's artwork",
-            "description": "Photograph your child's drawing and get a raised-line tactile version with braille labels, "
-                           "so a blind parent, grandparent or child can feel it.",
-            "provider": {"@id": "https://novastraining.com/#organization"}, "areaServed": "US",
-            "url": f"{config.PUBLIC_URL}/drawings",
-            "offers": {"@type": "Offer", "price": f"{config.FIRST_PAGE_CENTS/100:.2f}", "priceCurrency": "USD"}}
+@app.get("/drawings")
+def drawings():
+    return RedirectResponse("/#drawings", status_code=301)
 
 
 def visitor_id(request: Request) -> str:
@@ -265,7 +253,7 @@ def robots():
 
 @app.get("/sitemap.xml")
 def sitemap():
-    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/drawings", f"{config.PUBLIC_URL}/packs"]
+    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/packs"]
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
             + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     return Response(body, media_type="application/xml")
