@@ -107,7 +107,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     try:
         r = client.post(API_URL, json=body, headers={
             "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
         msg = r.json()
     finally:
         if own:
