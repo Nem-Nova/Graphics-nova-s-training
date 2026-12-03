@@ -4,6 +4,7 @@ set -euo pipefail
 APP=/opt/nova-graphics
 cd "$(dirname "$0")/.."
 [ "$(pwd)" = "$APP" ] || { echo "Clone the repo to $APP first."; exit 1; }
+git config --global --add safe.directory "$APP"   # root may read the repo owned by the deploy user
 
 apt-get update -q
 apt-get install -y -q python3-venv python3-louis liblouis-data poppler-utils nginx certbot python3-certbot-nginx build-essential curl
