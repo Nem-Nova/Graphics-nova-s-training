@@ -30,7 +30,7 @@ PALETTE = {
 LINE_W = 0.6          # texture line width (mm): clearly thinner than outlines (1.0-1.5 mm)
 GAP = 1.6             # blank break between a texture and any other line (mm)
 LABEL_SPACE = 3.2     # blank space around braille inside a texture (mm, BANA: at least 3 mm)
-MIN_AREA = 40.0       # smallest region worth texturing (mm^2); BANA: areas must be large enough to feel
+MIN_AREA = 161.0      # smallest area worth texturing (mm^2): BANA 3.4.3.1, 1/4 square inch
 SWATCH_W, SWATCH_H = 25.4, 12.7   # key sample: 1 inch by 1/2 inch
 
 
@@ -117,7 +117,7 @@ def fill_area(page, outline_pts, name):
     obs = obstacles(page)
     if obs is not None:
         region = region.difference(obs)
-    if region.is_empty or region.area < MIN_AREA * 0.5:
+    if region.is_empty or region.area < MIN_AREA * 0.6:
         return False
     added = False
     for pts, width, closed, fill in pattern(region, name):
