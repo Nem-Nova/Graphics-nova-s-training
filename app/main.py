@@ -182,6 +182,39 @@ def mail_interest(request: Request, message: str = Form(""), email: str = Form("
     return RedirectResponse("/mailed-copies?thanks=1", status_code=303)
 
 
+@app.post("/relay/pair")
+async def relay_pair(request: Request):
+    try:
+        key = (await request.json()).get("key", "")
+    except Exception:
+        key = ""
+    res = mailer.relay_pair(str(key))
+    code = {"ok": 200, "already_paired": 409, "window_closed": 403, "bad_key": 400}[res]
+    return JSONResponse({"result": res}, status_code=code)
+
+
+def _relay_auth(request: Request):
+    if not mailer.relay_key_ok(request.headers.get("x-nova-key", "")):
+        raise HTTPException(401, "bad key")
+    mailer.relay_seen()
+
+
+@app.get("/relay/outbox")
+def relay_outbox(request: Request):
+    _relay_auth(request)
+    rows = db.all_("SELECT id, subject, body, reply_to FROM outbox WHERE sent IS NULL ORDER BY id LIMIT 20")
+    return {"messages": rows}
+
+
+@app.post("/relay/ack")
+async def relay_ack(request: Request):
+    _relay_auth(request)
+    ids = [int(i) for i in (await request.json()).get("ids", []) if str(i).isdigit()][:50]
+    for i in ids:
+        db.run("UPDATE outbox SET sent=? WHERE id=? AND sent IS NULL", time.time(), i)
+    return {"acked": len(ids)}
+
+
 _VERSION = None
 
 
@@ -198,7 +231,7 @@ def healthz():
             _VERSION = "unknown"
     st = mailer.relay_status()
     return {"ok": True, "version": _VERSION, "email_relay": bool(st.get("paired")),
-            "email_relay_detail": st.get("detail", "")[:240]}
+            "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0)}
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)

@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS pack_uses(code TEXT, order_id TEXT, pages INTEGER, cr
 CREATE TABLE IF NOT EXISTS payments(
   paypal_order_id TEXT PRIMARY KEY, kind TEXT, ref TEXT, amount_cents INTEGER, status TEXT,
   created REAL, captured REAL, raw TEXT);
+CREATE TABLE IF NOT EXISTS outbox(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, subject TEXT, body TEXT, reply_to TEXT, sent REAL);
 CREATE TABLE IF NOT EXISTS interest(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, created REAL, email TEXT, message TEXT, source TEXT);
 """

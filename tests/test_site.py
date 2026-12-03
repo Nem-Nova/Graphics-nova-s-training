@@ -10,7 +10,6 @@ sys.path.insert(0, ROOT)
 @pytest.fixture()
 def site(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("WP_RELAY_URL", "")
     import importlib
     from app import config, db
     importlib.reload(config)
@@ -291,3 +290,21 @@ def test_mailed_copies_interest(site):
     assert 'tactile copies" was chosen: 3' in h          # two beacon choices + one no-JavaScript order submit
     assert "Different people who chose it: 1" in h
     assert len(db.all_("SELECT * FROM orders WHERE email='mom@example.com'")) == 0
+
+
+def test_wordpress_mail_relay(site):
+    client, jobs, calls, db = site
+    # feedback is queued for info@
+    client.post("/mail-interest", data={"message": "Need mailed maps", "email": "a@b.org"}, follow_redirects=False)
+    assert client.get("/relay/outbox").status_code == 401                      # no key
+    assert client.post("/relay/pair", json={"key": "short"}).status_code == 400
+    key = "k" * 64
+    assert client.post("/relay/pair", json={"key": key}).status_code == 200
+    assert client.post("/relay/pair", json={"key": "x" * 64}).status_code == 409  # only once
+    assert client.get("/relay/outbox", headers={"X-Nova-Key": "x" * 64}).status_code == 401
+    msgs = client.get("/relay/outbox", headers={"X-Nova-Key": key}).json()["messages"]
+    assert len(msgs) == 1 and "Need mailed maps" in msgs[0]["body"] and msgs[0]["reply_to"] == "a@b.org"
+    assert client.post("/relay/ack", headers={"X-Nova-Key": key}, json={"ids": [msgs[0]["id"]]}).json()["acked"] == 1
+    assert client.get("/relay/outbox", headers={"X-Nova-Key": key}).json()["messages"] == []
+    h = client.get("/healthz").json()
+    assert h["email_relay"] is True and h["emails_waiting"] == 0

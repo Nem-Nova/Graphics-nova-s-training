@@ -33,5 +33,3 @@ PACKS = {
 # Salt for anonymous visitor counting; any stable random string. Falls back to the admin password.
 VISITOR_SALT = os.environ.get("VISITOR_SALT", "") or os.environ.get("ADMIN_PASSWORD", "") or "nova-graphics"
 
-# WordPress mail relay (deploy/wp-notify-snippet.php on novastraining.com). Empty disables it.
-WP_RELAY_URL = os.environ.get("WP_RELAY_URL", "https://novastraining.com/wp-json/nova/v1").rstrip("/")

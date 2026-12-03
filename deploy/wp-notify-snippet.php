@@ -2,71 +2,94 @@
 /**
  * Nova Graphics mail relay (Code Snippets, "Run snippet everywhere").
  *
- * Lets graphics.novastraining.com send notification emails through this WordPress site's
- * normal mail (the same way Fluent Forms contact forms are delivered).
+ * Every 5 minutes, picks up messages for info@novastraining.com that graphics.novastraining.com has
+ * queued, and sends them with this site's normal WordPress mail (the same way contact forms arrive).
+ * WordPress.com blocks requests coming from servers, so this site fetches instead of being called.
  *
- * POST /wp-json/nova/v1/pair    {"key": "..."}   One-time: stores a hash of the graphics server's key.
- *                                                Only works once, and only within 3 days of this snippet first running.
- * GET  /wp-json/nova/v1/status                   {"paired": true|false}
- * POST /wp-json/nova/v1/notify  header X-Nova-Key, {"subject","body","reply_to"}
- *                                                Emails info@novastraining.com. Max 60 per hour.
- * To re-pair, delete the "nova_notify_keyhash" option (or deactivate and reactivate this snippet).
+ * On first run it makes a random key and registers it with the graphics server (one time only).
+ * GET /wp-json/nova/v1/status shows {"paired": true|false, "last_check": ...}.
+ * To re-pair: delete the graphics server's wp_relay.keyhash file and the "nova_relay_key" option.
  */
-add_action( 'rest_api_init', function () {
-	if ( ! get_option( 'nova_notify_installed' ) ) {
-		update_option( 'nova_notify_installed', time(), false );
-	}
-	$ns = 'nova/v1';
+if ( ! defined( 'NOVA_RELAY_BASE' ) ) {
+	define( 'NOVA_RELAY_BASE', 'https://graphics.novastraining.com/relay' );
+}
 
-	register_rest_route( $ns, '/status', array(
+add_filter( 'cron_schedules', function ( $s ) {
+	$s['nova_five_minutes'] = array( 'interval' => 300, 'display' => 'Every 5 minutes (Nova relay)' );
+	return $s;
+} );
+
+add_action( 'init', function () {
+	if ( ! wp_next_scheduled( 'nova_relay_poll' ) ) {
+		wp_schedule_event( time() + 60, 'nova_five_minutes', 'nova_relay_poll' );
+	}
+} );
+
+if ( ! function_exists( 'nova_relay_pair' ) ) :
+function nova_relay_pair() {
+	if ( get_option( 'nova_relay_key' ) ) {
+		return true;
+	}
+	$key = wp_generate_password( 64, false, false );
+	$r   = wp_remote_post( NOVA_RELAY_BASE . '/pair', array(
+		'timeout' => 20,
+		'headers' => array( 'Content-Type' => 'application/json' ),
+		'body'    => wp_json_encode( array( 'key' => $key ) ),
+	) );
+	if ( ! is_wp_error( $r ) && 200 === wp_remote_retrieve_response_code( $r ) ) {
+		update_option( 'nova_relay_key', $key, false );
+		return true;
+	}
+	update_option( 'nova_relay_last_error', is_wp_error( $r ) ? $r->get_error_message() : 'pair ' . wp_remote_retrieve_response_code( $r ), false );
+	return false;
+}
+endif;
+
+add_action( 'nova_relay_poll', function () {
+	if ( ! nova_relay_pair() ) {
+		return;
+	}
+	$hdr = array( 'X-Nova-Key' => get_option( 'nova_relay_key' ), 'Content-Type' => 'application/json' );
+	$r   = wp_remote_get( NOVA_RELAY_BASE . '/outbox', array( 'timeout' => 20, 'headers' => $hdr ) );
+	update_option( 'nova_relay_last_check', time(), false );
+	if ( is_wp_error( $r ) || 200 !== wp_remote_retrieve_response_code( $r ) ) {
+		update_option( 'nova_relay_last_error', is_wp_error( $r ) ? $r->get_error_message() : 'outbox ' . wp_remote_retrieve_response_code( $r ), false );
+		return;
+	}
+	$data = json_decode( wp_remote_retrieve_body( $r ), true );
+	$done = array();
+	foreach ( (array) ( $data['messages'] ?? array() ) as $m ) {
+		$headers = array( 'Content-Type: text/plain; charset=UTF-8' );
+		$reply   = sanitize_email( (string) ( $m['reply_to'] ?? '' ) );
+		if ( $reply && is_email( $reply ) ) {
+			$headers[] = 'Reply-To: ' . $reply;
+		}
+		$subject = mb_substr( sanitize_text_field( (string) ( $m['subject'] ?? '' ) ), 0, 200 );
+		$body    = mb_substr( wp_strip_all_tags( (string) ( $m['body'] ?? '' ) ), 0, 8000 );
+		if ( wp_mail( 'info@novastraining.com', $subject ? $subject : 'Message from Nova Graphics', $body, $headers ) ) {
+			$done[] = (int) $m['id'];
+		}
+	}
+	if ( $done ) {
+		wp_remote_post( NOVA_RELAY_BASE . '/ack', array(
+			'timeout' => 20,
+			'headers' => $hdr,
+			'body'    => wp_json_encode( array( 'ids' => $done ) ),
+		) );
+	}
+	delete_option( 'nova_relay_last_error' );
+} );
+
+add_action( 'rest_api_init', function () {
+	register_rest_route( 'nova/v1', '/status', array(
 		'methods'             => 'GET',
 		'permission_callback' => '__return_true',
 		'callback'            => function () {
-			return array( 'paired' => (bool) get_option( 'nova_notify_keyhash' ) );
-		},
-	) );
-
-	register_rest_route( $ns, '/pair', array(
-		'methods'             => 'POST',
-		'permission_callback' => '__return_true',
-		'callback'            => function ( WP_REST_Request $r ) {
-			if ( get_option( 'nova_notify_keyhash' ) ) {
-				return new WP_Error( 'already_paired', 'Already paired.', array( 'status' => 409 ) );
-			}
-			if ( time() - (int) get_option( 'nova_notify_installed' ) > 3 * DAY_IN_SECONDS ) {
-				return new WP_Error( 'pairing_closed', 'Pairing window closed.', array( 'status' => 403 ) );
-			}
-			$key = (string) $r->get_param( 'key' );
-			if ( strlen( $key ) < 40 ) {
-				return new WP_Error( 'bad_key', 'Key too short.', array( 'status' => 400 ) );
-			}
-			update_option( 'nova_notify_keyhash', hash( 'sha256', $key ), false );
-			return array( 'paired' => true );
-		},
-	) );
-
-	register_rest_route( $ns, '/notify', array(
-		'methods'             => 'POST',
-		'permission_callback' => function ( WP_REST_Request $r ) {
-			$hash = get_option( 'nova_notify_keyhash' );
-			$key  = (string) $r->get_header( 'x-nova-key' );
-			return $hash && $key && hash_equals( $hash, hash( 'sha256', $key ) );
-		},
-		'callback'            => function ( WP_REST_Request $r ) {
-			$n = (int) get_transient( 'nova_notify_count' );
-			if ( $n >= 60 ) {
-				return new WP_Error( 'rate_limited', 'Too many messages this hour.', array( 'status' => 429 ) );
-			}
-			set_transient( 'nova_notify_count', $n + 1, HOUR_IN_SECONDS );
-			$subject = mb_substr( sanitize_text_field( (string) $r->get_param( 'subject' ) ), 0, 200 );
-			$body    = mb_substr( wp_strip_all_tags( (string) $r->get_param( 'body' ) ), 0, 8000 );
-			$reply   = sanitize_email( (string) $r->get_param( 'reply_to' ) );
-			$headers = array( 'Content-Type: text/plain; charset=UTF-8' );
-			if ( $reply && is_email( $reply ) ) {
-				$headers[] = 'Reply-To: ' . $reply;
-			}
-			$ok = wp_mail( 'info@novastraining.com', $subject ? $subject : 'Message from Nova Graphics', $body, $headers );
-			return array( 'sent' => (bool) $ok );
+			return array(
+				'paired'     => (bool) get_option( 'nova_relay_key' ),
+				'last_check' => (int) get_option( 'nova_relay_last_check' ),
+				'error'      => (string) get_option( 'nova_relay_last_error' ),
+			);
 		},
 	) );
 } );
