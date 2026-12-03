@@ -320,3 +320,15 @@ def test_customer_emails_queued(site):
     assert any("proof is ready" in s for t, s in subjects), subjects
     proof = next(x for x in rows if "proof is ready" in x["subject"])
     assert "/o/" in proof["body"] and "$6.00" in proof["body"] and "reply" in proof["body"]
+
+
+def test_scene_with_stringified_parts():
+    from app.ai import validate_scene
+    import json as _j
+    items = [{"type": "text", "segments": [{"text": "Find x."}]},
+             {"type": "figure", "shapes": _j.dumps([{"kind": "polygon", "points": [[10, 10], [100, 10], [10, 80]]}]),
+              "labels": [{"segments": "x", "anchor": [50, 10]}]},
+             "garbage"]
+    sc = validate_scene({"status": "ok", "title": "T", "description": "d", "items": _j.dumps(items)}, 200, 200)
+    assert [i["type"] for i in sc["items"]] == ["text", "figure"]
+    assert sc["items"][1]["labels"][0]["segments"] == [{"text": "x"}]

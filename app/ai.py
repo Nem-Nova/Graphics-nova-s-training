@@ -129,28 +129,60 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     raise RuntimeError("AI did not return a plan")
 
 
+def _unstring(v, depth=0):
+    """The model sometimes returns nested lists/objects as JSON text. Turn those back into data."""
+    if isinstance(v, str) and depth < 4:
+        t = v.strip()
+        if t[:1] in "[{":
+            try:
+                return _unstring(json.loads(t), depth + 1)
+            except ValueError:
+                return v
+        return v
+    if isinstance(v, list):
+        return [_unstring(x, depth) for x in v]
+    if isinstance(v, dict):
+        return {k: (_unstring(x, depth) if k != "mathml" else x) for k, x in v.items()}
+    return v
+
+
 def validate_scene(scene: dict, w: int, h: int) -> dict:
     """Drop malformed parts instead of failing the whole order."""
+    scene = _unstring(scene) if isinstance(scene, (dict, str)) else {}
+    if not isinstance(scene, dict):
+        scene = {}
+    seg_ok = lambda segs: isinstance(segs, list) and all(isinstance(x, dict) for x in segs) and segs
     inside = lambda p: isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) \
         and -0.05*w <= p[0] <= 1.05*w and -0.05*h <= p[1] <= 1.05*h
     items = []
-    for it in scene.get("items", []):
-        if it.get("type") == "text" and it.get("segments"):
+    for it in scene.get("items", []) if isinstance(scene.get("items"), list) else []:
+        if not isinstance(it, dict):
+            continue
+        if isinstance(it.get("segments"), str):
+            it["segments"] = [{"text": it["segments"]}]
+        if it.get("type") == "text" and seg_ok(it.get("segments")):
             items.append({"type": "text", "segments": it["segments"]})
         elif it.get("type") == "figure":
             shapes = []
-            for sh in it.get("shapes", []):
+            for sh in it.get("shapes", []) if isinstance(it.get("shapes"), list) else []:
+                if not isinstance(sh, dict):
+                    continue
                 if sh.get("kind") == "ellipse":
                     if inside(sh.get("center")) and isinstance(sh.get("radius"), list) and len(sh["radius"]) == 2:
                         shapes.append(sh)
-                elif len([p for p in sh.get("points", []) if inside(p)]) >= 2:
+                elif isinstance(sh.get("points"), list) and len([p for p in sh["points"] if inside(p)]) >= 2:
                     sh["points"] = [p for p in sh["points"] if inside(p)]
                     shapes.append(sh)
             if not shapes:
                 continue
-            labels = [lb for lb in it.get("labels", []) if inside(lb.get("anchor")) and lb.get("segments")]
-            ras = [r for r in it.get("right_angles", []) if inside(r.get("corner"))]
+            labels = []
+            for lb in it.get("labels", []) if isinstance(it.get("labels"), list) else []:
+                if isinstance(lb, dict) and isinstance(lb.get("segments"), str):
+                    lb["segments"] = [{"text": lb["segments"]}]
+                if isinstance(lb, dict) and inside(lb.get("anchor")) and seg_ok(lb.get("segments")):
+                    labels.append(lb)
+            ras = [r for r in (it.get("right_angles") or []) if isinstance(r, dict) and inside(r.get("corner"))]
             items.append({"type": "figure", "number": it.get("number"), "shapes": shapes,
                           "labels": labels, "right_angles": ras})
     return {"status": scene.get("status", "ok"), "status_reason": scene.get("status_reason", ""),
-            "title": scene.get("title", "")[:120], "description": scene.get("description", ""), "items": items}
+            "title": str(scene.get("title", ""))[:120], "description": str(scene.get("description", "")), "items": items}
