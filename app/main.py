@@ -45,6 +45,10 @@ def page(request, name, status=200, **ctx):
     return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
 
+def is_test(o) -> bool:
+    return bool(config.TEST_EMAIL) and o["email"].strip().lower() == config.TEST_EMAIL
+
+
 def get_order(oid: str, t: str):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if not o or not hmac.compare_digest(o["token"], t or ""):
@@ -157,8 +161,17 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
     previews = sorted(os.listdir(prev_dir)) if os.path.isdir(prev_dir) else []
     return page(request, "order.html", o=o, t=t, new=new, msg=msg, previews=previews,
                 status_text=STATUS_TEXT.get(o["status"], o["status"]),
-                notes=json.loads(o["notes"] or "[]"), packs=config.PACKS,
+                notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
                 link=f"{config.PUBLIC_URL}/o/{oid}?t={t}")
+
+
+@app.get("/o/{oid}/scene/{n}.json")
+def scene_json(oid: str, n: int, t: str = ""):
+    o = get_order(oid, t)
+    path = os.path.join(jobs.order_dir(oid), f"scene-{n}.json")
+    if not is_test(o) or not os.path.exists(path):
+        raise HTTPException(404)
+    return FileResponse(path, media_type="application/json")
 
 
 @app.get("/o/{oid}/status.json")
@@ -273,7 +286,7 @@ def _paid_mail(oid):
 @app.get("/o/{oid}/download")
 def download(oid: str, t: str = ""):
     o = get_order(oid, t)
-    if o["status"] != "paid":
+    if o["status"] != "paid" and not (is_test(o) and o["status"] == "proof"):
         raise HTTPException(402, "This order hasn't been paid yet.")
     return FileResponse(os.path.join(jobs.order_dir(oid), "tactile.pdf"), media_type="application/pdf",
                         filename=f"tactile-graphics-{oid}.pdf")

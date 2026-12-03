@@ -1,0 +1,6 @@
+[Unit]
+Description=Update nova-graphics from GitHub (tests must pass)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/nova-graphics/deploy/update.sh

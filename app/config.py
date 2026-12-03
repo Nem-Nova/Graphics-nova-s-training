@@ -14,6 +14,8 @@ SMTP_USER = os.environ.get("SMTP_USER", "")
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 MAIL_FROM = os.environ.get("MAIL_FROM", "graphics@novastraining.com")
 NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "Nem@novakovic.biz")
+# Orders placed with this exact email show conversion details and download free (for testing). Blank = off.
+TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()
 
 MAX_UPLOAD_MB = 25
 MAX_SOURCE_PAGES = 10

@@ -32,8 +32,11 @@ fi
 chmod +x deploy/set-secret.sh
 
 install -m 644 deploy/nova-graphics.service /etc/systemd/system/nova-graphics.service
+install -m 644 deploy/nova-graphics-update.service /etc/systemd/system/nova-graphics-update.service
+install -m 644 deploy/nova-graphics-update.timer /etc/systemd/system/nova-graphics-update.timer
 systemctl daemon-reload
 systemctl enable --now nova-graphics
+systemctl enable --now nova-graphics-update.timer   # auto-deploys new commits that pass the tests
 
 install -m 644 deploy/nginx-graphics.conf /etc/nginx/sites-available/graphics.novastraining.com
 ln -sf /etc/nginx/sites-available/graphics.novastraining.com /etc/nginx/sites-enabled/graphics.novastraining.com

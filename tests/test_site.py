@@ -230,3 +230,20 @@ def test_braille_codes_change_output(site):
     a = open(os.path.join(jobs.order_dir(oid1), "tactile.pdf"), "rb").read()
     b = open(os.path.join(jobs.order_dir(oid2), "tactile.pdf"), "rb").read()
     assert a != b
+
+
+def test_test_mode_only_for_configured_email(site):
+    client, jobs, calls, db = site
+    from app import config
+    config.TEST_EMAIL = "probe@example.org"
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="Probe@Example.org"))
+    jobs.process(oid)
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "Test details" in page and client.get(f"/o/{oid}/download?t={t}").status_code == 200
+    assert client.get(f"/o/{oid}/scene/1.json?t={t}").json()["title"]
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid2)
+    assert "Test details" not in client.get(f"/o/{oid2}?t={t2}").text
+    assert client.get(f"/o/{oid2}/download?t={t2}").status_code == 402
+    assert client.get(f"/o/{oid2}/scene/1.json?t={t2}").status_code == 404
+    config.TEST_EMAIL = ""

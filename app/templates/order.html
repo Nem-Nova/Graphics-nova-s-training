@@ -73,4 +73,12 @@
 <p>{{ o.status_reason or status_text }}</p>
 <p><a href="/">Start a new order</a></p>
 {% endif %}
+
+{% if test %}
+<h2>Test details</h2>
+<p><a href="/o/{{ o.id }}/download?t={{ t }}">Download (test, unpaid)</a></p>
+<ul>{% for i in range(1, o.source_pages + 1) %}<li><a href="/o/{{ o.id }}/scene/{{ i }}.json?t={{ t }}">AI plan for page {{ i }}</a></li>{% endfor %}</ul>
+<pre>{{ o.report or '' }}</pre>
+{% if o.error %}<pre>{{ o.error }}</pre>{% endif %}
+{% endif %}
 {% endblock %}
