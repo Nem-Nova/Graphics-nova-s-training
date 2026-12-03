@@ -22,6 +22,7 @@ import numpy as np, cv2
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
 
+from engine import textures
 from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
@@ -333,23 +334,30 @@ class Layout:
         ox = x_left + (avail_w - bw*s) / 2
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
+        textured = []          # (outline in mm, texture, meaning): filled after labels are placed
         for sh in fig["shapes"]:
             w = WIDTH.get(sh.get("weight", "main"), 1.5)
             dash = (3, 2) if sh.get("dashed") else None
+            tex = sh.get("texture") if sh.get("texture") in textures.PALETTE else None
             if sh["kind"] == "ellipse":
                 (cx, cy) = T(sh["center"]); rx, ry = sh["radius"][0]*s, sh["radius"][1]*s
-                fill = sh.get("filled", False) and math.pi*rx*ry < 150
-                p.add(ellipse_pts(cx, cy, rx, ry), w, closed=True, fill=fill, dash=dash)
+                fill = sh.get("filled", False) and math.pi*rx*ry < 150 and not tex
+                outline = ellipse_pts(cx, cy, rx, ry)
+                p.add(outline, w, closed=True, fill=fill, dash=dash)
+                if tex:
+                    textured.append((outline, tex, sh.get("texture_meaning", "")))
                 continue
             pts = [T(q) for q in sh["points"]]
             if len(pts) < 2:
                 continue
             closed = sh["kind"] == "polygon"
             fill = False
-            if sh.get("filled") and closed:
+            if sh.get("filled") and closed and not tex:
                 area = abs(cv2.contourArea(np.array(pts, np.float32)))
                 fill = area < 150
             p.add(pts, w, closed=closed, fill=fill, dash=dash)
+            if tex and closed:
+                textured.append((pts, tex, sh.get("texture_meaning", "")))
             if sh["kind"] == "arrow":
                 tip, prev = np.array(pts[-1]), np.array(pts[-2])
                 d = (tip - prev) / max(np.linalg.norm(tip - prev), 1e-6); nrm = np.array([-d[1], d[0]])
@@ -375,6 +383,16 @@ class Layout:
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
         p.bounds = None
+        # Area textures last, so they keep their distance from every line and label (BANA 2.11, 3.4.3.13).
+        # Smaller areas first, so a big background texture never covers a small one inside it.
+        textured.sort(key=lambda t: abs(cv2.contourArea(np.array(t[0], np.float32))))
+        for outline, tex, meaning in textured:
+            if textures.fill_area(p, outline, tex):
+                meaning = (meaning or "").strip()
+                if meaning and tex not in [t for t, _ in p.tkey]:
+                    p.tkey.append((tex, self.cells([{"text": meaning}])))
+            else:
+                self.notes.append("An area was too small for a texture, so it is shown as an outline.")
         return fig_h + 2*pad
 
     def _content_bottom(self, p):
@@ -386,23 +404,25 @@ class Layout:
         out = []
         for p in self.pages:
             out.append(p)
-            if not p.key:
+            if not (p.key or p.tkey):
                 continue
-            need = LINE_PITCH * len(p.key)
-            if self._content_bottom(p) + 4 + need <= PAGE_H - MARGIN:
+            if self._content_bottom(p) + 4 + p.key_height() <= PAGE_H - MARGIN:
                 continue
-            entries, p.key = list(p.key), []
+            tkey, key = list(p.tkey), list(p.key)
+            p.tkey, p.key = [], []
             if self._content_bottom(p) + 4 <= PAGE_H - MARGIN - LINE_PITCH:
                 p.place_lines(self.cells([{"text": "key on next page"}]), MARGIN, PAGE_H - MARGIN - LINE_PITCH)
             k = None
-            for letter, cells in entries:
-                if k is None or k.y + LINE_PITCH > PAGE_H - MARGIN:
+            entries = [("t", e) for e in tkey] + [("k", e) for e in key]
+            for kind, e in entries:
+                need = 2 * LINE_PITCH if kind == "t" else LINE_PITCH
+                if k is None or k.top + k.key_height() + need > PAGE_H - MARGIN:
                     k = Page(None, tr=self.tr)
-                    k.y = k.place_lines(self.cells([{"text": f"Key: {self.title}" if self.title else "Key"}]),
-                                        MARGIN, MARGIN) + LINE_PITCH * 0.4
+                    k.top = k.place_lines(self.cells([{"text": f"Key: {self.title}" if self.title else "Key"}]),
+                                          MARGIN, MARGIN) + LINE_PITCH * 0.4
+                    k.key_at_top = True
                     out.append(k)
-                k.place_cells(self.tr(letter) + [0] + list(cells), MARGIN, k.y)
-                k.y += LINE_PITCH
+                (k.tkey if kind == "t" else k.key).append(e)
         self.pages = out
 
     def render(self, pdf_path, extra=True):

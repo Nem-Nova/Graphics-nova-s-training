@@ -382,3 +382,21 @@ def test_embosser_formats_built_and_downloadable(site):
     brf = client.get(f"/o/{oid}/download?t={t}&fmt=brf").text
     assert brf.strip() and all(ord(c) < 128 for c in brf)
     assert client.get(f"/o/{oid}/download?t={t}&fmt=nope").status_code == 200        # unknown -> swell
+
+
+def test_area_textures_and_key():
+    import math
+    from app.convert import build_pdf
+    arc = [[300 + 200*math.cos(math.radians(a)), 300 - 200*math.sin(math.radians(a))] for a in range(0, 46, 5)]
+    scene = {"title": "T", "items": [{"type": "figure", "shapes": [
+        {"kind": "ellipse", "center": [300, 300], "radius": [200, 200]},
+        {"kind": "polygon", "points": [[300, 300]] + arc, "texture": "dots", "texture_meaning": "shaded part"},
+        {"kind": "polygon", "points": [[0, 0], [100, 0], [100, 100], [0, 100]], "texture": "diagonal",
+         "texture_meaning": "farm"}], "labels": [{"segments": [{"text": "x"}], "anchor": [50, 50]}], "right_angles": []}]}
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    r = build_pdf(scene, os.path.join(d, "t.pdf"))
+    assert r["min_clearance_mm"] >= 3.0
+    text = "\n".join("\n".join(p) for p in r["brf"])
+    assert '%AD$ "P' in text                                  # key entry "shaded part" for the dots texture
+    assert "FARM" in text                                     # and for the diagonal texture

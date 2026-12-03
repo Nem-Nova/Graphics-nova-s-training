@@ -44,7 +44,11 @@ SCENE_TOOL = {
                         "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip. Empty only for an ellipse."},
                         "center": POINT, "radius": POINT,
                         "weight": {"type": "string", "enum": ["main", "detail"]},
-                        "dashed": {"type": "boolean"}, "filled": {"type": "boolean"}}}},
+                        "dashed": {"type": "boolean"}, "filled": {"type": "boolean"},
+                        "texture": {"type": "string", "enum": ["none", "solid", "dots", "horizontal", "vertical",
+                                                                "diagonal", "diagonal_wide", "grid"],
+                                    "description": "Area texture for a polygon or ellipse; 'none' for outline only."},
+                        "texture_meaning": {"type": "string", "description": "What this texture stands for, 1-4 words, for the key (e.g. 'shaded part', 'land', 'boys'). Empty if a label inside the area already says it."}}}},
                     "right_angles": {"type": "array", "items": {"type": "object", "properties": {"corner": POINT}}},
                     "labels": {"type": "array", "items": {"type": "object", "required": ["segments", "anchor"], "properties": {
                         "segments": SEGMENTS,
@@ -89,9 +93,21 @@ Principles:
 - Never draw the edge of the paper, the table or background behind it, tape, shadows, or a frame the artist didn't draw.
 - Coordinate grids: draw the frame and both axes as "main"; draw gridlines as "detail", and leave them out if the grid is denser than 1 line per 15 mm at full page width. Put axis number labels OUTSIDE the grid, along the bottom and left edges (every second number if crowded), never between gridlines. Label plotted points next to the point.
 
+Area textures (BANA Guidelines and Standards for Tactile Graphics):
+- Use an area texture wherever the print uses shading, color or a fill to MEAN something: the shaded part of a fraction model or circle, bars or slices that a legend tells apart, regions on a map by category, the land vs. water when that matters. Decorative shading gets no texture.
+- Texture the area's own closed outline (polygon or ellipse). For a shaded slice of a circle, give the slice as its own polygon (center, points along the arc, back to center).
+- At most 5 different textures in a figure (at most 3 for young children or artwork). Same meaning = same texture, everywhere in the page.
+- Areas that touch each other must get strongly different textures: pair a line texture with dots or solid, never two similar line textures side by side. Prefer: solid, dots, diagonal, horizontal, grid, then vertical, diagonal_wide.
+- Leave the most common or background area smooth ("none") - e.g. unshaded parts, water, white space.
+- Use "solid" only for small or very important areas; it should not overpower lines, axes or plotted lines.
+- Give texture_meaning for every texture unless a braille label inside that area already says it. If the print shows a legend/key for the shading, use the legend's words.
+- If the reader needs a COLOR name to answer a question, put the color name as a label instead of (or as well as) a texture.
+- Don't texture areas smaller than about a fingertip at full page size; outline them and label them instead.
+- Pie/circle graphs: outer circle "main", dividing lines "detail". Bar graphs: texture bars only when the print tells bar sets apart by shading.
+
 Children's drawings and other hand-made artwork (figure kind "artwork"):
 - The goal is for a blind child or parent to feel the drawing as the artist made it. Keep the artist's own shapes and their positions; trace the main outlines faithfully (wobbly lines are fine), don't redraw them as clip art or tidy them up.
-- Keep every recognisable thing (people, sun, house, car, flowers, pets) as an outline. Skip coloring/scribble fill and tiny strokes; outline large colored areas instead.
+- Keep every recognisable thing (people, sun, house, car, flowers, pets) as an outline. Skip coloring scribbles and tiny strokes. Large deliberately colored areas (a colored-in sun, roof, shirt, sky or grass band) may get a texture so they feel different, up to 3 textures, with the color or thing as texture_meaning (e.g. "yellow sun", "red roof").
 - Label each recognisable thing with one or two plain words ("sun", "house", "mom", "dog"), anchored on it. Include any words the child wrote.
 - Use status "ok" unless something meaningful had to be dropped. Title like "Drawing: our house and apple tree". In description, describe the picture warmly and simply, as you would to the child."""
 
@@ -213,6 +229,19 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
                     shapes.append(sh)
             if not shapes:
                 continue
+            # textures: closed shapes only; at most 5 kinds per figure (3 for artwork), BANA 3.2.2 / 11.4.2
+            cap = 3 if it.get("kind") == "artwork" else 5
+            kinds = []
+            for sh in shapes:
+                t = sh.get("texture")
+                if t in (None, "", "none") or sh.get("kind") not in ("polygon", "ellipse"):
+                    sh.pop("texture", None); sh.pop("texture_meaning", None)
+                    continue
+                if t not in kinds:
+                    if len(kinds) >= cap:
+                        sh.pop("texture", None); sh.pop("texture_meaning", None)
+                        continue
+                    kinds.append(t)
             labels = []
             for lb in it.get("labels", []) if isinstance(it.get("labels"), list) else []:
                 if isinstance(lb, dict) and isinstance(lb.get("segments"), str):

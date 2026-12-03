@@ -11,3 +11,4 @@ pillow>=10.0
 pillow-heif>=0.16
 pytest>=8.0
 pikepdf>=8
+shapely>=2

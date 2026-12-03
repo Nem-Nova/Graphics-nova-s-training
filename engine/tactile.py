@@ -45,6 +45,9 @@ class Page:
         self.strokes = []   # (pts_mm, width_mm, closed, fill, dash)
         self.dots = []      # braille dot centres (mm, y down)
         self.runs = []      # (x, y, cells): every braille run placed, for embosser formats and BRF
+        self.texture_idx = set()   # indexes of strokes that belong to area textures
+        self.tkey = []      # area textures to explain in the key: (texture name, braille cells)
+        self.key_at_top = False
         self.key = []
         self.leaders = set()
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
@@ -182,10 +185,19 @@ class Page:
     def key_lines_needed(self):
         return len(self.key)
 
+    def key_height(self):
+        return 2 * LINE_PITCH * len(self.tkey) + LINE_PITCH * len(self.key)
+
     def finish_key(self):
-        """Write the label key at the bottom of the page (once)."""
-        if self.key and not getattr(self, "_key_done", False):
-            y = PAGE_H - MARGIN - LINE_PITCH*len(self.key)
+        """Write the key (once): area textures first, each with a 1 x 1/2 inch sample and its meaning
+        starting in cell 6 (BANA 5.8.4, 5.9.1), then the letter key for labels."""
+        if (self.key or self.tkey) and not getattr(self, "_key_done", False):
+            from engine import textures
+            y = self.top if self.key_at_top else PAGE_H - MARGIN - self.key_height()
+            for name, cells in self.tkey:
+                textures.swatch(self, MARGIN, y, name)
+                self.place_cells(list(cells), MARGIN + 5 * CELL_PITCH, y + 1.5, register=False)
+                y += 2 * LINE_PITCH
             for letter, cells in self.key:
                 self.place_cells(self.tr(letter) + [0] + list(cells), MARGIN, y, register=False)
                 y += LINE_PITCH
@@ -207,7 +219,11 @@ class Page:
         self.finish_key()
         c.setFillGray(0); c.setStrokeGray(0)
         c.setLineCap(1); c.setLineJoin(1)
-        for pts, width, closed, fill, dash in self.strokes:
+        tex_gray = float(__import__("os").environ.get("VP_TEXTURE_GRAY", "0.45"))
+        for i, (pts, width, closed, fill, dash) in enumerate(self.strokes):
+            # On ViewPlus, lighter means lower dots: keep textures below outlines (BANA: never overpower).
+            g = tex_gray if (mode == "viewplus" and i in self.texture_idx) else 0
+            c.setStrokeGray(g); c.setFillGray(g)
             c.setLineWidth(width*mm)
             c.setDash([d*mm for d in dash]) if dash else c.setDash([])
             p = c.beginPath()
@@ -217,6 +233,7 @@ class Page:
             if closed: p.close()
             c.drawPath(p, stroke=1, fill=1 if fill else 0)
         c.setDash([])
+        c.setFillGray(0); c.setStrokeGray(0)
         if mode == "swell":
             for x, y in self.dots:
                 c.circle(x*mm, (PAGE_H-y)*mm, DOT_DIAM/2*mm, stroke=0, fill=1)
