@@ -198,7 +198,7 @@ def healthz():
             _VERSION = "unknown"
     st = mailer.relay_status()
     return {"ok": True, "version": _VERSION, "email_relay": bool(st.get("paired")),
-            "email_relay_detail": st.get("detail", "")[:120]}
+            "email_relay_detail": st.get("detail", "")[:240]}
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)

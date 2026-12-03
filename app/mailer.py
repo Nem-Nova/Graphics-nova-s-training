@@ -7,6 +7,8 @@ from app import config
 
 log = logging.getLogger("mailer")
 _state = {"paired": None, "detail": "not checked yet"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; NovaGraphics/1.0; +https://graphics.novastraining.com)",
+           "Accept": "application/json"}
 
 
 def _key_path():
@@ -29,8 +31,14 @@ def pair_relay():
         _state.update(paired=False, detail="relay disabled")
         return False
     try:
-        with httpx.Client(timeout=20) as c:
-            st = c.get(f"{config.WP_RELAY_URL}/status").json()
+        with httpx.Client(timeout=20, headers=HEADERS, follow_redirects=True) as c:
+            g = c.get(f"{config.WP_RELAY_URL}/status")
+            try:
+                st = g.json()
+            except ValueError:
+                _state.update(paired=False, detail=f"status reply {g.status_code} {g.headers.get('content-type','')}: "
+                                                   f"{' '.join(g.text.split())[:150]}")
+                return False
             if st.get("paired"):
                 _state.update(paired=True, detail="paired")
                 return True
@@ -56,7 +64,7 @@ def relay_status():
 
 def _send_relay(subject, body, reply_to):
     try:
-        r = httpx.post(f"{config.WP_RELAY_URL}/notify", timeout=30, headers={"X-Nova-Key": _key()},
+        r = httpx.post(f"{config.WP_RELAY_URL}/notify", timeout=30, headers={**HEADERS, "X-Nova-Key": _key()},
                        json={"subject": subject, "body": body, "reply_to": reply_to})
         if r.status_code == 200 and r.json().get("sent"):
             return True
