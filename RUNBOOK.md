@@ -45,6 +45,10 @@ failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytes
   novastraining.com ("Nova Graphics mail relay", source in `deploy/wp-notify-snippet.php`) fetches the outbox
   every 5 minutes and sends with WordPress mail from info@novastraining.com. WordPress.com blocks requests
   from servers, so WordPress pulls; don't try to push to WordPress.
+- `engine/textures.py` area textures (BANA): palette solid/dots/horizontal/vertical/diagonal/diagonal_wide/grid,
+  max 5 per figure (3 for artwork), 1.6 mm break from lines, 3.2 mm around braille, areas under 1/4 sq in not
+  textured, key samples 1 x 1/2 inch listed first. Claude picks textures per shape (`texture`, `texture_meaning`);
+  `app/ai.py` enforces the limits. VP_TEXTURE_GRAY (default 0.45) makes ViewPlus emboss textures lower.
 - `app/formats.py` download formats. Every order gets: `tactile.pdf` (swell paper, braille as dots),
   `tactile-viewplus.pdf` (ViewPlus/APH: braille as text in an unembedded braille font so Tiger software embosses
   real cells; open in Tiger Designer), `tactile-index.zip` (Index V5: page images, lines-only images, BRF, README),
