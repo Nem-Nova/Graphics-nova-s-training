@@ -333,7 +333,9 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
            "queued", code, math_code, purpose.strip()[:1500], n)
     jobs.enqueue(oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={token}"
-    mailer.send(email.strip(), "We're making your tactile graphics", emails.order_received(link))
+    n_pages = (db.one("SELECT source_pages FROM orders WHERE id=?", oid) or {}).get("source_pages") or 0
+    if n_pages >= config.BIG_ORDER_PAGES:         # small orders are proofed in a minute or two: skip this email
+        mailer.send(email.strip(), "We're making your tactile graphics", emails.order_received(link, n_pages))
     return RedirectResponse(f"/o/{oid}?t={token}&new=1", status_code=303)
 
 

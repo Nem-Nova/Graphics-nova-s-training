@@ -316,7 +316,7 @@ def test_customer_emails_queued(site):
     jobs.process(ids(r)[0])
     rows = db.all_("SELECT to_addr, subject, body FROM outbox ORDER BY id")
     subjects = [(x["to_addr"], x["subject"]) for x in rows]
-    assert any(s == "We're making your tactile graphics" and t and "@" in t for t, s in subjects), subjects
+    assert not any(s == "We're making your tactile graphics" for t, s in subjects), subjects   # 1 page: no "received" email
     assert any("proof is ready" in s for t, s in subjects), subjects
     proof = next(x for x in rows if "proof is ready" in x["subject"])
     assert "/o/" in proof["body"] and "$6.00" in proof["body"] and "reply" in proof["body"]

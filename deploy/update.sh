@@ -24,3 +24,12 @@ if ! curl -fsS -o /dev/null http://127.0.0.1:8010/; then
   G reset -q --hard "$OLD"; systemctl restart nova-graphics; exit 1
 fi
 echo "$(date -Is) live on $NEW"
+# Keep nginx's upload limit in step with the app (the installed file also has certbot's HTTPS lines, so edit in place).
+CONF=/etc/nginx/sites-available/graphics.novastraining.com
+WANT=$(grep -o 'client_max_body_size [0-9]*m;' deploy/nginx-graphics.conf | head -1)
+if [ -n "$WANT" ] && [ -f "$CONF" ] && ! grep -q "$WANT" "$CONF"; then
+  cp "$CONF" /tmp/nginx-graphics.bak
+  sed -i "s/client_max_body_size [0-9]*m;/$WANT/" "$CONF"
+  if nginx -t 2>/dev/null; then systemctl reload nginx; echo "$(date -Is) nginx upload limit now $WANT"
+  else cp /tmp/nginx-graphics.bak "$CONF"; echo "$(date -Is) nginx change failed, restored"; fi
+fi

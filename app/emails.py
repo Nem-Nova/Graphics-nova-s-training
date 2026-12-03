@@ -6,9 +6,11 @@ SIGN = ("\n\nQuestions? Just reply to this email.\n\n"
         "Nova's Training\nhttps://novastraining.com\n+1 (980) 316-7008\n")
 
 
-def order_received(link):
-    return ("Thanks for your order! We're turning your pages into tactile graphics now.\n\n"
-            "Most pages are ready to proof in a few minutes. We'll email you again when your free proof is ready, "
+def order_received(link, pages):
+    mins = max(5, round(pages * 0.4))
+    return (f"Thanks for your order! We're turning your {pages} pages into tactile graphics now. "
+            f"That should take about {mins} minutes.\n\n"
+            "We'll email you again when your free proof is ready, "
             "or you can check on it here:\n" + link + SIGN)
 
 

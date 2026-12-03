@@ -18,8 +18,9 @@ NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "Nem@novakovic.biz")
 # Orders placed with this exact email show conversion details and download free (for testing). Blank = off.
 TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()
 
-MAX_UPLOAD_MB = 25
-MAX_SOURCE_PAGES = 10
+MAX_UPLOAD_MB = 150
+MAX_SOURCE_PAGES = 40
+BIG_ORDER_PAGES = 9          # orders this size or larger get a "we're working on it" email
 MAX_REVISIONS = 3
 
 # Pricing (cents): per uploaded page
