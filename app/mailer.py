@@ -45,9 +45,7 @@ def pair_relay():
 
 def start_pairing():
     def loop():
-        for _ in range(12):
-            if pair_relay():
-                return
+        while not pair_relay():
             time.sleep(300)
     threading.Thread(target=loop, daemon=True).start()
 

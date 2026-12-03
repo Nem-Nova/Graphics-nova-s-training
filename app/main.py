@@ -182,6 +182,25 @@ def mail_interest(request: Request, message: str = Form(""), email: str = Form("
     return RedirectResponse("/mailed-copies?thanks=1", status_code=303)
 
 
+_VERSION = None
+
+
+@app.get("/healthz")
+def healthz():
+    """Public, harmless status: running version and whether info@ email is connected."""
+    global _VERSION
+    if _VERSION is None:
+        try:
+            import subprocess
+            _VERSION = subprocess.run(["git", "-C", os.path.dirname(HERE), "rev-parse", "--short", "HEAD"],
+                                      capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+        except Exception:
+            _VERSION = "unknown"
+    st = mailer.relay_status()
+    return {"ok": True, "version": _VERSION, "email_relay": bool(st.get("paired")),
+            "email_relay_detail": st.get("detail", "")[:120]}
+
+
 @app.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     return (f"User-agent: *\nAllow: /\nDisallow: /o/\nDisallow: /admin\nDisallow: /packs/\n"
