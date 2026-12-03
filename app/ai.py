@@ -97,25 +97,30 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     text += "\nCall submit_tactile_plan with the plan."
     body = {
         "model": MODEL, "max_tokens": 16000, "system": SYSTEM,
-        "tools": [SCENE_TOOL], "tool_choice": {"type": "tool", "name": "submit_tactile_plan"},
+        "tools": [SCENE_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
             {"type": "text", "text": text}]}],
     }
     own = client is None
-    client = client or httpx.Client(timeout=180)
+    client = client or httpx.Client(timeout=300)
     try:
-        r = client.post(API_URL, json=body, headers={
-            "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-        if r.status_code >= 400:
-            raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
-        msg = r.json()
+        for attempt in range(2):
+            r = client.post(API_URL, json=body, headers={
+                "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            if r.status_code >= 400:
+                raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
+            msg = r.json()
+            for block in msg.get("content", []):
+                if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
+                    return validate_scene(block["input"], w, h)
+            # The model answered in text instead of calling the tool: ask once more.
+            body["messages"] = body["messages"][:1] + [
+                {"role": "assistant", "content": msg.get("content") or [{"type": "text", "text": "(no answer)"}]},
+                {"role": "user", "content": "Please call submit_tactile_plan now with the full plan."}]
     finally:
         if own:
             client.close()
-    for block in msg.get("content", []):
-        if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
-            return validate_scene(block["input"], w, h)
     raise RuntimeError("AI did not return a plan")
 
 
