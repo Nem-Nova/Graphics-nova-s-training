@@ -147,6 +147,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                 if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
                     scene = validate_scene(block["input"], w, h)
                     scene["_usage"] = used
+                    scene["_raw"] = {"stop_reason": msg.get("stop_reason"), "input": block["input"]}
                     return scene
             # The model answered in text instead of calling the tool: ask once more.
             body["messages"] = body["messages"][:1] + [

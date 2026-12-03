@@ -74,6 +74,9 @@ def process(oid: str):
         if scene is None:
             notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
             continue
+        raw = scene.pop("_raw", None)
+        if raw is not None:
+            json.dump(raw, open(os.path.join(d, f"raw-{i}.json"), "w"))
         u = scene.pop("_usage", None) or {}
         if u:
             db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+? WHERE id=?",

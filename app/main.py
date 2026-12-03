@@ -351,9 +351,9 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
 
 
 @app.get("/o/{oid}/scene/{n}.json")
-def scene_json(oid: str, n: int, t: str = ""):
+def scene_json(oid: str, n: int, t: str = "", raw: int = 0):
     o = get_order(oid, t)
-    path = os.path.join(jobs.order_dir(oid), f"scene-{n}.json")
+    path = os.path.join(jobs.order_dir(oid), f"{'raw' if raw else 'scene'}-{n}.json")
     if not is_test(o) or not os.path.exists(path):
         raise HTTPException(404)
     return FileResponse(path, media_type="application/json")
