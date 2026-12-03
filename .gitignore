@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+out/
+mathcat-cli/target/
+mathcat-cli/Rules/
+.env

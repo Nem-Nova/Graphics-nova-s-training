@@ -1,0 +1,22 @@
+{"_note": "AI vision reading of dl/scan.jpg only. Corners are rough pixel positions in the scan; side [i,j] joins corner i and corner j; 'right' is the corner with the right-angle mark.",
+ "title": "The Pythagorean Theorem and Its Converse",
+ "sections": [
+  {"instruction": "Find the missing side of each triangle. Round your answers to the nearest tenth if necessary.", "problems": [1, 2, 3, 4]},
+  {"instruction": "Find the missing side of each triangle. Leave your answers in simplest radical form.", "problems": [5, 6]},
+  {"instruction": "Find the missing side of each right triangle. Side c is the hypotenuse. Sides a and b are the legs. Leave your answers in simplest radical form.", "problems": [7, 8]}],
+ "problems": [
+  {"n": 1, "corners": [[170, 278], [175, 448], [247, 447]], "right": 1,
+   "labels": [{"text": "12 in", "side": [0, 1]}, {"text": "x", "side": [1, 2]}, {"text": "13 in", "side": [2, 0]}]},
+  {"n": 2, "corners": [[701, 262], [704, 396], [804, 394]], "right": 1,
+   "labels": [{"text": "4 mi", "side": [0, 1]}, {"text": "3 mi", "side": [1, 2]}, {"text": "x", "side": [2, 0]}]},
+  {"n": 3, "corners": [[132, 703], [258, 607], [330, 697]], "right": 1,
+   "labels": [{"text": "11.9 km", "side": [0, 1]}, {"text": "x", "side": [1, 2]}, {"text": "14.7 km", "side": [2, 0]}]},
+  {"n": 4, "corners": [[702, 627], [781, 625], [787, 802]], "right": 1,
+   "labels": [{"text": "6.3 mi", "side": [0, 1]}, {"text": "x", "side": [1, 2]}, {"text": "15.4 mi", "side": [2, 0]}]},
+  {"n": 5, "corners": [[145, 1105], [305, 1007], [308, 1100]], "right": 2,
+   "labels": [{"text": "15 yd", "side": [0, 1]}, {"text": "x", "side": [1, 2]}, {"text": "13 yd", "side": [2, 0]}]},
+  {"n": 6, "corners": [[692, 1027], [792, 1025], [798, 1197]], "right": 1,
+   "labels": [{"text": "8 km", "side": [0, 1]}, {"text": "x", "side": [1, 2]}, {"text": "16 km", "side": [2, 0]}]},
+  {"n": 7, "text": "a = 11 m, c = 15 m"},
+  {"n": 8, "text": "b = √6 yd, c = 4 yd", "braille": ";b \"7 %#f+ yd1 ;c \"7 #d yd",
+   "_braille_note": "UEB radical written out (dots 146 ... 346); liblouis text mode mistranslates the root sign"}]}

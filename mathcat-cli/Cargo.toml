@@ -1,0 +1,7 @@
+[package]
+name = "mathcat-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mathcat = "0.7.8"

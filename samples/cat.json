@@ -1,0 +1,14 @@
+{"title": "cat face", "source_size": [400, 300],
+ "shapes": [
+  {"type": "ellipse", "c": [200, 175], "r": [150, 120], "width": 1.6},
+  {"type": "polyline", "pts": [[85, 97], [70, 5], [155, 57]], "width": 1.6},
+  {"type": "polyline", "pts": [[245, 57], [330, 5], [315, 97]], "width": 1.6},
+  {"type": "ellipse", "c": [140, 150], "r": [32, 22], "width": 1.4},
+  {"type": "ellipse", "c": [260, 150], "r": [32, 22], "width": 1.4},
+  {"type": "ellipse", "c": [140, 150], "r": [6, 12], "fill": true, "width": 0.8},
+  {"type": "ellipse", "c": [260, 150], "r": [6, 12], "fill": true, "width": 0.8},
+  {"type": "polygon", "pts": [[185, 210], [215, 210], [200, 226]], "fill": true, "width": 1.0},
+  {"type": "polyline", "pts": [[200, 226], [200, 240], [185, 250], [170, 246]], "width": 1.2},
+  {"type": "polyline", "pts": [[200, 240], [215, 250], [230, 246]], "width": 1.2}],
+ "labels": [{"text": "ear", "at": [70, 5]}, {"text": "eye", "at": [260, 128]},
+            {"text": "nose", "at": [215, 212]}, {"text": "mouth", "at": [170, 246]}]}
