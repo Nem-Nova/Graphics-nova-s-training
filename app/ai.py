@@ -41,7 +41,7 @@ SCENE_TOOL = {
                     "kind": {"type": "string", "enum": ["diagram", "artwork"], "description": "artwork = a child's or hand-made drawing or painting."},
                     "shapes": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
                         "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse"]},
-                        "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip."},
+                        "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip. Empty only for an ellipse."},
                         "center": POINT, "radius": POINT,
                         "weight": {"type": "string", "enum": ["main", "detail"]},
                         "dashed": {"type": "boolean"}, "filled": {"type": "boolean"}}}},
@@ -60,6 +60,8 @@ def _strict(schema):
         out = {k: _strict(v) for k, v in schema.items() if k not in ("minItems", "maxItems")}
         if out.get("type") == "object":
             out["additionalProperties"] = False
+            if "properties" in out:          # optional fields get skipped in strict mode: require them all
+                out["required"] = list(out["properties"])
         return out
     if isinstance(schema, list):
         return [_strict(x) for x in schema]
@@ -83,6 +85,7 @@ Principles:
 - If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
 - Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
 - Coordinates are pixels in the image as given (origin top-left).
+- Every field must be present: use "" or [] for fields that don't apply (e.g. points [] for an ellipse, center/radius [] otherwise, mathml "" for plain words). Every line, polyline, polygon and arrow MUST have its points.
 - Never draw the edge of the paper, the table or background behind it, tape, shadows, or a frame the artist didn't draw.
 - Coordinate grids: draw the frame and both axes as "main"; draw gridlines as "detail", and leave them out if the grid is denser than 1 line per 15 mm at full page width. Put axis number labels OUTSIDE the grid, along the bottom and left edges (every second number if crowded), never between gridlines. Label plotted points next to the point.
 
