@@ -1,0 +1,70 @@
+# Nova Graphics runbook
+
+For whoever maintains graphics.novastraining.com next (a person, a new Claude chat, or Claude Code on the server).
+Nem is blind and uses NVDA. He does not want to run command-line steps himself: do server work for him
+(Claude Code on the server), give him at most one copy-paste command, and never ask him to paste secrets into chat.
+
+## What it is
+
+A paid service of Nova's Training (Nem Novakovic). Customers upload a worksheet, photo or PDF; Claude reads it;
+the app redraws it as a tactile graphic with UEB or Nemeth braille labels and returns a print-ready PDF for swell
+paper or an embosser. Free proof first, then pay with PayPal or a page pack. Pricing: $6 first page, $4 each
+additional page, 10-page pack $40, 25-page pack $90 (app/config.py).
+
+## Where things live
+
+- Code: GitHub `Nem-Nova/Graphics-nova-s-training` (branch `main`).
+- Server: Nem's Linode (same box as High Card Room; do not touch anything belonging to hcroom.com).
+  App in `/opt/nova-graphics`, systemd service `nova-graphics` (port 8010), nginx site
+  `/etc/nginx/sites-available/graphics.novastraining.com`, HTTPS by certbot.
+- Settings and secrets: `/etc/nova-graphics.env`. Change one with
+  `sudo /opt/nova-graphics/deploy/set-secret.sh NAME` (hidden prompt, restarts the app).
+  Keys: ANTHROPIC_API_KEY, CLAUDE_MODEL, PAYPAL_ENV (sandbox|live), PAYPAL_CLIENT_ID, PAYPAL_SECRET,
+  ADMIN_USER, ADMIN_PASSWORD, TEST_EMAIL, NOTIFY_EMAIL.
+- Data: SQLite database and order files in the app's DATA_DIR (see the env file).
+- Admin page: https://graphics.novastraining.com/admin (orders, retry, give a pack, mailed-copy demand,
+  Claude costs, email status).
+- Health: https://graphics.novastraining.com/healthz (email relay status, emails waiting).
+
+## How updates go live
+
+Push to `main`. Every 5 minutes `nova-graphics-update.timer` runs `deploy/update.sh`: fetch, install requirements,
+run `pytest`; if tests fail or the site doesn't answer, it rolls back. Log: `/var/log/nova-graphics-update.log`,
+failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytest -q` before pushing.
+
+## How it works (code map)
+
+- `app/main.py` web routes (FastAPI + Jinja templates in `app/templates`, styles `app/static/style.css`).
+- `app/jobs.py` background worker: per page, `ai.read_page` (Claude, forced to fill `submit_tactile_plan`
+  through tool use; note: the current model rejects forced tool_choice, so it's `auto` plus one retry),
+  then `convert.refine_scene` (OpenCV line fitting) and `convert.build_pdf` (layout + braille).
+- `app/braille.py` liblouis for text, MathCAT (`mathcat-cli`) for UEB and Nemeth math.
+- `engine/tactile.py` page renderer: LoC braille spacing, labels kept 3.2 mm from lines, leader lines or a key.
+- `app/paypal.py` PayPal Orders v2 (create, redirect, capture; amount and order id checked server-side).
+- `app/mailer.py` + `app/emails.py` email. All mail is queued in the `outbox` table. A Code Snippets snippet on
+  novastraining.com ("Nova Graphics mail relay", source in `deploy/wp-notify-snippet.php`) fetches the outbox
+  every 5 minutes and sends with WordPress mail from info@novastraining.com. WordPress.com blocks requests
+  from servers, so WordPress pulls; don't try to push to WordPress.
+- Test mode: orders from TEST_EMAIL can download without paying and show debug details. Remove TEST_EMAIL at launch.
+
+## Common problems
+
+- **Orders fail ("Something went wrong")**: open the order on the admin page as the test email, or read `error`
+  in the database. Claude API errors are recorded with their full message. Fix, push, then "Convert again" on admin.
+- **Emails stop**: check /healthz. If WordPress hasn't checked in, check the snippet is active in WordPress
+  admin > Snippets, and https://novastraining.com/?rest_route=/nova/v1/status for its last error. To re-pair, delete
+  `wp_relay.keyhash` in DATA_DIR and the WordPress option `nova_relay_key` (WP-CLI or deactivate the snippet).
+- **Uploads over ~30 MB rejected (413)**: nginx `client_max_body_size`; update.sh syncs it from
+  `deploy/nginx-graphics.conf`.
+- **Braille or layout wrong**: add the page as a test fixture, reproduce with `build_pdf`, fix in `app/convert.py`
+  or `engine/tactile.py`. Never shrink figures or braille to fit; split across pages instead.
+- **PayPal**: sandbox only accepts PayPal's fake sandbox accounts (developer.paypal.com > Testing Tools >
+  Sandbox Accounts). Real accounts fail there by design.
+
+## Going live checklist
+
+1. Live PayPal app (developer.paypal.com, Live tab, business account) and set PAYPAL_CLIENT_ID, PAYPAL_SECRET,
+   PAYPAL_ENV=live with set-secret.sh.
+2. Remove TEST_EMAIL from `/etc/nova-graphics.env` and restart.
+3. One real $6 order, then refund it in PayPal.
+4. Add the page to the novastraining.com menu and Services page; submit to Google Search Console.

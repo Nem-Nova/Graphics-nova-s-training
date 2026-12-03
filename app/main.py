@@ -544,8 +544,16 @@ def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
     since = time.time() - 30*86400
     interest["mail_30d"] = db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"]
     feedback = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 100")
+    t = db.one("SELECT COALESCE(SUM(ai_in),0) AS i, COALESCE(SUM(ai_out),0) AS o, "
+               "COALESCE(SUM(CASE WHEN ai_in>0 THEN source_pages END),0) AS p, "
+               "COALESCE(SUM(CASE WHEN created > ? THEN ai_in END),0) AS i30, "
+               "COALESCE(SUM(CASE WHEN created > ? THEN ai_out END),0) AS o30 FROM orders",
+               time.time() - 30*86400, time.time() - 30*86400)
+    cost = lambda i, o: (i * config.AI_PRICE_IN + o * config.AI_PRICE_OUT) / 1e6
+    ai_cost = {"total": cost(t["i"], t["o"]), "last30": cost(t["i30"], t["o30"]),
+               "per_page": cost(t["i"], t["o"]) / t["p"] if t["p"] else 0}
     return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg,
-                interest=interest, feedback=feedback, relay=mailer.relay_status(),
+                interest=interest, feedback=feedback, relay=mailer.relay_status(), ai_cost=ai_cost,
                 status_text=STATUS_TEXT)
 
 

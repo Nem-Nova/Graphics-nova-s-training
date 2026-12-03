@@ -105,15 +105,20 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     own = client is None
     client = client or httpx.Client(timeout=300)
     try:
+        used = {"input_tokens": 0, "output_tokens": 0}
         for attempt in range(2):
             r = client.post(API_URL, json=body, headers={
                 "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
             if r.status_code >= 400:
                 raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
             msg = r.json()
+            for k in used:
+                used[k] += int((msg.get("usage") or {}).get(k) or 0)
             for block in msg.get("content", []):
                 if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
-                    return validate_scene(block["input"], w, h)
+                    scene = validate_scene(block["input"], w, h)
+                    scene["_usage"] = used
+                    return scene
             # The model answered in text instead of calling the tool: ask once more.
             body["messages"] = body["messages"][:1] + [
                 {"role": "assistant", "content": msg.get("content") or [{"type": "text", "text": "(no answer)"}]},

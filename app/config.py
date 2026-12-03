@@ -34,3 +34,7 @@ PACKS = {
 # Salt for anonymous visitor counting; any stable random string. Falls back to the admin password.
 VISITOR_SALT = os.environ.get("VISITOR_SALT", "") or os.environ.get("ADMIN_PASSWORD", "") or "nova-graphics"
 
+
+# Claude prices per million tokens, for the admin cost figures (Sonnet 5.5, Dec 2026).
+AI_PRICE_IN = float(os.environ.get("AI_PRICE_IN", "2.0"))
+AI_PRICE_OUT = float(os.environ.get("AI_PRICE_OUT", "10.0"))

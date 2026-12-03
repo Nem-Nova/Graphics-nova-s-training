@@ -63,6 +63,10 @@ def process(oid: str):
         previous = json.load(open(scene_path)) if (revising and os.path.exists(scene_path)) else None
         scene = AI_READ(prepared, purpose=o["purpose"] or "",
                         feedback=(o["feedback"] or "") if revising else "", previous=previous)
+        u = scene.pop("_usage", None) or {}
+        if u:
+            db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+? WHERE id=?",
+                   int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)), oid)
         json.dump(scene, open(scene_path, "w"))
         scenes.append(scene)
         if scene["status"] == "not_workable" or not scene["items"]:

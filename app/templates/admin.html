@@ -5,6 +5,13 @@
 {% if msg %}<div class="notice" role="status">{% if msg.startswith('pack_created:') %}Pack created: {{ msg.split(':',1)[1] }}{% elif msg == 'pack_invalid' %}Check the email and page count.{% elif msg == 'retried' %}Order sent back for conversion.{% endif %}</div>{% endif %}
 <p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
 
+<h2>Claude costs</h2>
+<ul>
+  <li>All time: ${{ '%.2f'|format(ai_cost.total) }}</li>
+  <li>Last 30 days: ${{ '%.2f'|format(ai_cost.last30) }}</li>
+  <li>Average per uploaded page, including revisions: ${{ '%.3f'|format(ai_cost.per_page) }}</li>
+</ul>
+
 <h2>Demand for mailed copies</h2>
 <ul>
   <li>Times "Mail me printed tactile copies" was chosen: {{ interest.get('mail_selected', 0) }} ({{ interest.get('mail_30d', 0) }} in the last 30 days)</li>
