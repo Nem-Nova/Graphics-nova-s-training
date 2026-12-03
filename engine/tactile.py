@@ -40,7 +40,8 @@ def braille_size(cells):
 class Page:
     RES = 4  # obstacle raster: px per mm
 
-    def __init__(self, title):
+    def __init__(self, title, tr=None):
+        self.tr = tr or to_braille   # text -> list of 6-dot cell masks (braille code chosen by the customer)
         self.strokes = []   # (pts_mm, width_mm, closed, fill, dash)
         self.dots = []      # braille dot centres (mm, y down)
         self.key = []
@@ -48,7 +49,10 @@ class Page:
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
         self.title = title
         self.top = MARGIN + LINE_PITCH * 1.6   # leave title line
-        self.place_text(title, MARGIN, MARGIN, register=True)
+        if title:
+            self.place_text(title, MARGIN, MARGIN, register=True)
+        else:
+            self.top = MARGIN
 
     # ---------- geometry ----------
     def _px(self, pts):
@@ -63,7 +67,7 @@ class Page:
 
     def place_lines(self, text, x, y, max_cells=30):
         """Word-wrapped braille paragraph; returns the y below it."""
-        cells = to_braille(text); line = []; words = []; cur = []
+        cells = self._cells(text); line = []; words = []; cur = []
         for m in cells + [0]:
             if m == 0:
                 if cur: words.append(cur); cur = []
@@ -84,8 +88,11 @@ class Page:
                           (int((x+w+1)*self.RES), int((y+h+1)*self.RES)), 255, -1)
         return w, h
 
+    def _cells(self, text):
+        return list(text) if isinstance(text, (list, tuple)) else self.tr(text)
+
     def place_text(self, text, x, y, register=True):
-        cells = to_braille(text)
+        cells = self._cells(text)
         for i, m in enumerate(cells):
             self.dots += cell_dots(m, x + i*CELL_PITCH, y)
         w, h = braille_size(cells)
@@ -106,8 +113,9 @@ class Page:
         return not self.grid[max(y0,0):y1, max(x0,0):x1].any()
 
     def label(self, text, ax, ay, leader=True):
-        """Place a braille label near anchor (ax,ay); leader line to anchor."""
-        cells = to_braille(text)
+        """Place a braille label near anchor (ax,ay); leader line to anchor.
+        text may be a string or a ready list of braille cells."""
+        cells = self._cells(text)
         w, h = braille_size(cells)
         for dist in (8, 12, 16, 22, 30, 40, 55):
             for ang in range(0, 360, 20):
@@ -125,23 +133,23 @@ class Page:
                     tx, ty = ax - vx/L*1.5, ay - vy/L*1.5
                     if self._segment_hits((sx, sy), (tx, ty), ignore=(ax, ay)):
                         continue
-                    self.place_text(text, x, y)
+                    self.place_text(cells, x, y)
                     self.add([(sx, sy), (tx, ty)], width=0.8)
                     self.leaders.add(len(self.strokes)-1)
                 else:
-                    self.place_text(text, x, y)
+                    self.place_text(cells, x, y)
                 return True
         # fallback: key letter at anchor, full text listed at bottom
-        letter = "abcdefghij"[len(self.key)]
-        self.key.append((letter, text))
-        kw, kh = braille_size(to_braille(letter))   # a lone letter gets a grade 1 indicator
+        letter = "abcdefghijklmnopqrstuvwxyz"[len(self.key) % 26]
+        self.key.append((letter, cells))
+        kw, kh = braille_size(self.tr(letter))   # a lone letter gets a grade 1 indicator
         for dist in (5, 7, 9, 12, 15, 19):
             for ang in range(0, 360, 15):
                 x = ax + dist*math.cos(math.radians(ang)) - kw/2
                 y = ay + dist*math.sin(math.radians(ang)) - kh/2
                 if self.box_clear(x, y, kw, kh):
                     self.place_text(letter, x, y); return False
-        raise RuntimeError(f"no room for label {text!r} - needs human review")
+        raise RuntimeError("no room for a label - needs human review")
 
     def _segment_hits(self, a, b, ignore=None):
         tmp = np.zeros_like(self.grid)
@@ -168,13 +176,26 @@ class Page:
                 "min_line_width_mm": min((w for _, w, *_ in self.strokes), default=None)}
 
     # ---------- output ----------
-    def render(self, path):
-        if self.key:   # key lines at bottom
+    def key_lines_needed(self):
+        return len(self.key)
+
+    def finish_key(self):
+        """Write the label key at the bottom of the page (once)."""
+        if self.key and not getattr(self, "_key_done", False):
             y = PAGE_H - MARGIN - LINE_PITCH*len(self.key)
-            for letter, text in self.key:
-                self.place_text(f"{letter} {text}", MARGIN, y, register=False)
+            for letter, cells in self.key:
+                self.place_cells(self.tr(letter) + [0] + list(cells), MARGIN, y, register=False)
                 y += LINE_PITCH
+            self._key_done = True
+
+    def render(self, path):
         c = canvas.Canvas(path, pagesize=(PAGE_W*mm, PAGE_H*mm))
+        self.draw(c)
+        c.save()
+
+    def draw(self, c):
+        """Draw this page onto a reportlab canvas and end the page."""
+        self.finish_key()
         c.setFillGray(0); c.setStrokeGray(0)
         c.setLineCap(1); c.setLineJoin(1)
         for pts, width, closed, fill, dash in self.strokes:
@@ -189,7 +210,7 @@ class Page:
         c.setDash([])
         for x, y in self.dots:
             c.circle(x*mm, (PAGE_H-y)*mm, DOT_DIAM/2*mm, stroke=0, fill=1)
-        c.showPage(); c.save()
+        c.showPage()
 
 
 def fit_transform(src_w, src_h, page, pad=6):

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% set err = dict(errors) %}
+{% block title %}Order tactile graphics{% endblock %}
+{% block main %}
+<h1>Tactile graphics from any picture or worksheet</h1>
+<p>Upload a worksheet, diagram, chart, map or photo. We turn it into a tactile graphic with braille labels, ready to print on swell paper or a graphics embosser. You see a proof before you pay.</p>
+<h2>Pricing</h2>
+<ul>
+  <li>First page: {{ dollars(config.FIRST_PAGE_CENTS) }}</li>
+  <li>Each additional page in the same order: {{ dollars(config.EXTRA_PAGE_CENTS) }}</li>
+  <li>Using us often? <a href="/packs">Page packs</a> lower the price per page.</li>
+</ul>
+<p>You only pay for pages we can convert. If a picture can't be made into a clear tactile graphic, you won't be charged.</p>
+
+{% include "_errors.html" %}
+<form method="post" action="/order" enctype="multipart/form-data" novalidate>
+  <h2>Your order</h2>
+  <div class="field{{ ' has-error' if 'files' in err }}">
+    <label for="files">Pictures or PDF to convert</label>
+    <p class="hint" id="files-hint">JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page.</p>
+    {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
+    <input type="file" id="files" name="files" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.tif,.tiff,.bmp"
+      aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
+  </div>
+
+  <div class="field">
+    <label for="purpose">What does the reader need to learn from it? (optional)</label>
+    <p class="hint" id="purpose-hint">This helps us decide what to keep and what to leave out, especially for busy pictures. For example: "the parts of a plant cell" or "find the missing angle".</p>
+    <textarea id="purpose" name="purpose" rows="3" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
+  </div>
+
+  <fieldset class="field{{ ' has-error' if 'code' in err }}" id="code">
+    <legend>Braille code for words</legend>
+    {% if 'code' in err %}<p class="error">{{ err['code'] }}</p>{% endif %}
+    {% for k, v in TEXT_NAMES.items() %}
+    <div class="choice"><input type="radio" id="code-{{ k }}" name="code" value="{{ k }}"{{ ' checked' if (form.code or 'ueb2') == k }}>
+      <label for="code-{{ k }}">{{ v }}</label></div>
+    {% endfor %}
+  </fieldset>
+
+  <fieldset class="field{{ ' has-error' if 'math_code' in err }}" id="math_code" aria-describedby="math-hint">
+    <legend>Braille code for math</legend>
+    <p class="hint" id="math-hint">Used for numbers, equations and measurements in labels and problems.</p>
+    {% for k, v in MATH_NAMES.items() %}
+    <div class="choice"><input type="radio" id="math-{{ k }}" name="math_code" value="{{ k }}"{{ ' checked' if (form.math_code or 'ueb') == k }}>
+      <label for="math-{{ k }}">{{ v }}</label></div>
+    {% endfor %}
+  </fieldset>
+
+  <div class="field{{ ' has-error' if 'email' in err }}">
+    <label for="email">Email address</label>
+    <p class="hint" id="email-hint">We send your proof and download link here.</p>
+    {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
+    <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}"
+      aria-describedby="email-hint{{ ' email-error' if 'email' in err }}"{{ ' aria-invalid="true"'|safe if 'email' in err }}>
+  </div>
+  <div class="field">
+    <label for="name">Your name (optional)</label>
+    <input type="text" id="name" name="name" autocomplete="name" value="{{ form.name or '' }}">
+  </div>
+
+  <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
+    {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
+    <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
+      <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability.</label></div>
+  </div>
+
+  <button type="submit">Convert my pages</button>
+</form>
+{% endblock %}

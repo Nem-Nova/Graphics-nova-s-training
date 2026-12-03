@@ -1,0 +1,19 @@
+[Unit]
+Description=Nova's Training tactile graphics order site
+After=network.target
+
+[Service]
+User=nova-graphics
+Group=nova-graphics
+WorkingDirectory=/opt/nova-graphics
+EnvironmentFile=/etc/nova-graphics.env
+ExecStart=/opt/nova-graphics/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --proxy-headers
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/nova-graphics
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,232 @@
+"""End-to-end tests for the order site, with stand-ins for the Claude API and PayPal."""
+import json, os, re, subprocess, sys, copy
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(__file__))
+FIX = os.path.join(ROOT, "tests", "fixtures")
+sys.path.insert(0, ROOT)
+
+
+@pytest.fixture()
+def site(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import importlib
+    from app import config, db
+    importlib.reload(config)
+    config.DATA_DIR = str(tmp_path)
+    config.ADMIN_PASSWORD = "testpass"
+    config.PUBLIC_URL = "https://graphics.test"
+    db._local.__dict__.clear()
+    from app import jobs, paypal, main
+    jobs._started = True            # no background thread; tests run conversions directly
+    calls = {"ai": [], "paypal": {}}
+
+    def fake_ai(image_path, purpose="", feedback="", previous=None, **kw):
+        import cv2
+        h, w = cv2.imread(image_path).shape[:2]
+        calls["ai"].append({"purpose": purpose, "feedback": feedback, "previous": previous is not None})
+        if "notworkable" in purpose:
+            return {"status": "not_workable", "status_reason": "Crowd photo with no clear subject.",
+                    "title": "", "description": "", "items": []}
+        scene = json.load(open(os.path.join(FIX, "pythag_scene.json")))
+        k = w / 1275.0                 # fixture was read on the 1275-px-wide scan
+        for it in scene["items"]:
+            if it["type"] != "figure":
+                continue
+            for sh in it["shapes"]:
+                sh["points"] = [[x*k, y*k] for x, y in sh["points"]]
+            for r in it["right_angles"]:
+                r["corner"] = [r["corner"][0]*k, r["corner"][1]*k]
+            for lb in it["labels"]:
+                lb["anchor"] = [lb["anchor"][0]*k, lb["anchor"][1]*k]
+        if feedback:
+            scene["description"] += " (Revised: " + feedback + ")"
+        return scene
+
+    monkeypatch.setattr(jobs, "AI_READ", fake_ai)
+
+    def fake_create(amount_cents, description, custom_id, return_url, cancel_url):
+        pid = f"PP{len(calls['paypal'])+1:04d}"
+        calls["paypal"][pid] = {"amount": amount_cents, "custom": custom_id, "pay": amount_cents}
+        return pid, f"https://paypal.test/approve/{pid}"
+
+    def fake_capture(pid):
+        c = calls["paypal"][pid]
+        return True, c["pay"], c["custom"], {"id": pid, "status": "COMPLETED"}
+
+    monkeypatch.setattr(paypal, "create_order", fake_create)
+    monkeypatch.setattr(paypal, "capture", fake_capture)
+    from fastapi.testclient import TestClient
+    with TestClient(main.app) as client:
+        yield client, jobs, calls, db
+
+
+def upload(client, files, purpose="find the missing side", code="ueb2", math="ueb", email="teacher@school.org", rights="yes"):
+    data = {"email": email, "purpose": purpose, "code": code, "math_code": math}
+    if rights:
+        data["rights"] = rights
+    return client.post("/order", data=data, files=[("files", (os.path.basename(f), open(f, "rb"))) for f in files],
+                       follow_redirects=False)
+
+
+def ids(resp):
+    m = re.search(r"/o/([0-9a-f]+)\?t=([^&]+)", resp.headers["location"])
+    return m.group(1), m.group(2)
+
+
+def test_home_is_accessible_form(site):
+    client, *_ = site
+    html = client.get("/").text
+    for needle in ['<html lang="en">', 'href="#main"', '<label for="files">', '<legend>Braille code for words</legend>',
+                   '<legend>Braille code for math</legend>', 'label for="email"', 'label for="rights"', "$6.00", "$4.00"]:
+        assert needle in html, needle
+    # every input has a label
+    for inp in re.findall(r'<input[^>]+id="([^"]+)"', html):
+        assert f'for="{inp}"' in html, inp
+
+
+def test_validation_errors(site):
+    client, *_ = site
+    r = client.post("/order", data={"email": "nope"}, follow_redirects=False)
+    assert r.status_code == 400
+    assert 'role="alert"' in r.text and 'id="error-summary"' in r.text
+    assert "Enter your email" in r.text and "Choose at least one" in r.text and "Confirm you have the right" in r.text
+    assert 'aria-invalid="true"' in r.text
+
+
+def test_rejects_bad_file_type(site, tmp_path):
+    client, *_ = site
+    bad = tmp_path / "virus.exe"; bad.write_bytes(b"MZ")
+    r = upload(client, [str(bad)])
+    assert r.status_code == 400 and "please upload a picture" in r.text
+
+
+def test_full_order_revise_paypal_download(site):
+    client, jobs, calls, db = site
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
+    assert r.status_code == 303
+    oid, t = ids(r)
+    page = client.get(f"/o/{oid}?t={t}&new=1").text
+    assert "Keep this page" in page and 'role="status"' in page
+    assert client.get(f"/o/{oid}/status.json?t={t}").json()["status"] == "queued"
+    jobs.process(oid)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "proof", o["error"]
+    assert o["price_cents"] == 600 and o["workable_pages"] == 1 and o["tactile_pages"] >= 4
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "Approve and pay $6.00" in page and "Preview of tactile page 1" in page
+    img = re.search(r'src="(/o/[^"]+/preview/page-\d+\.png\?t=[^"]+)"', page).group(1)
+    assert client.get(img).headers["content-type"] == "image/png"
+    # download blocked before payment, wrong token blocked
+    assert client.get(f"/o/{oid}/download?t={t}").status_code == 402
+    assert client.get(f"/o/{oid}?t=wrong").status_code == 404
+    # revision round trip
+    r = client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "make labels bigger"}, follow_redirects=False)
+    assert r.status_code == 303
+    jobs.process(oid)
+    assert calls["ai"][-1] == {"purpose": "find the missing side", "feedback": "make labels bigger", "previous": True}
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "proof" and o["revisions"] == 1 and "Revised" in o["description"]
+    # pay with PayPal
+    r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False)
+    assert r.headers["location"].startswith("https://paypal.test/approve/")
+    pid = r.headers["location"].rsplit("/", 1)[1]
+    assert calls["paypal"][pid]["amount"] == 600 and calls["paypal"][pid]["custom"] == f"order:{oid}"
+    r = client.get(f"/o/{oid}/paypal-return?t={t}&token={pid}&PayerID=X", follow_redirects=False)
+    assert "msg=paid" in r.headers["location"]
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "paid"
+    d = client.get(f"/o/{oid}/download?t={t}")
+    assert d.status_code == 200 and d.content[:4] == b"%PDF"
+    # the braille in the delivered file reads back correctly
+    out = os.path.join(jobs.order_dir(oid), "first.pdf")
+    subprocess.run(["pdfseparate", "-f", "1", "-l", "1", os.path.join(jobs.order_dir(oid), "tactile.pdf"), out], check=True)
+    text = subprocess.run([sys.executable, os.path.join(ROOT, "engine", "verify.py"), out], capture_output=True,
+                          text=True, cwd=os.path.join(ROOT, "engine")).stdout
+    low = text.lower()
+    for word in ("pythagorean", "theorem", "missing", "side", "triangle."):
+        assert f"'{word}'" in low, text
+
+
+def test_underpaid_capture_is_rejected(site):
+    client, jobs, calls, db = site
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False)
+    pid = r.headers["location"].rsplit("/", 1)[1]
+    calls["paypal"][pid]["pay"] = 100           # PayPal reports a different amount
+    r = client.get(f"/o/{oid}/paypal-return?t={t}&token={pid}", follow_redirects=False)
+    assert "payment_failed" in r.headers["location"]
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "proof"
+    # a token from a different order is refused too
+    r = client.get(f"/o/{oid}/paypal-return?t={t}&token=PP9999", follow_redirects=False)
+    assert "payment_failed" in r.headers["location"]
+
+
+def test_not_workable_is_free(site):
+    client, jobs, calls, db = site
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], purpose="notworkable crowd"))
+    jobs.process(oid)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "not_workable" and o["price_cents"] == 0
+    assert "not been charged" in client.get(f"/o/{oid}?t={t}").text
+
+
+def test_multi_page_pdf_pricing(site):
+    client, jobs, calls, db = site
+    oid, t = ids(upload(client, [os.path.join(ROOT, "samples", "pythag.pdf")]))
+    jobs.process(oid)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["source_pages"] == 4 and o["workable_pages"] == 4
+    assert o["price_cents"] == 600 + 3*400
+
+
+def test_page_pack_purchase_and_use(site):
+    client, jobs, calls, db = site
+    assert "10-page pack: $40.00 ($4.00 per page)" in client.get("/packs").text
+    r = client.post("/packs/buy", data={"pack": "pack10", "email": "tvi@district.org"}, follow_redirects=False)
+    pid = r.headers["location"].rsplit("/", 1)[1]
+    code = calls["paypal"][pid]["custom"].split(":", 1)[1]
+    assert calls["paypal"][pid]["amount"] == 4000
+    done = client.get(f"/packs/return?code={code}&token={pid}")
+    assert code in done.text and "10 of 10 pages" in done.text
+    assert "has 10 of 10 pages left" in client.get(f"/packs/balance?code={code.lower()}").text
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    r = client.post(f"/o/{oid}/pay/pack?t={t}", data={"pack_code": code.lower()}, follow_redirects=False)
+    assert "msg=paid" in r.headers["location"]
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 9
+    # unknown code and not-enough-pages are refused without charging
+    oid2, t2 = ids(upload(client, [os.path.join(ROOT, "samples", "pythag.pdf")]))
+    jobs.process(oid2)
+    r = client.post(f"/o/{oid2}/pay/pack?t={t2}", data={"pack_code": "NOVA-XXXX-XXXX"}, follow_redirects=False)
+    assert "pack_unknown" in r.headers["location"]
+    db.run("UPDATE packs SET pages_left=2 WHERE code=?", code)
+    r = client.post(f"/o/{oid2}/pay/pack?t={t2}", data={"pack_code": code}, follow_redirects=False)
+    assert "pack_short" in r.headers["location"]
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 2
+    # a pending (unpaid) pack can't be used
+    r = client.post("/packs/buy", data={"pack": "pack25", "email": "x@y.org"}, follow_redirects=False)
+    unpaid = calls["paypal"][r.headers["location"].rsplit("/", 1)[1]]["custom"].split(":", 1)[1]
+    r = client.post(f"/o/{oid2}/pay/pack?t={t2}", data={"pack_code": unpaid}, follow_redirects=False)
+    assert "pack_unknown" in r.headers["location"]
+
+
+def test_admin(site):
+    client, jobs, calls, db = site
+    assert client.get("/admin").status_code == 401
+    assert client.get("/admin", auth=("nem", "wrong")).status_code == 401
+    r = client.post("/admin/pack", data={"email": "school@cms.k12.nc.us", "pages": 30, "note": "PO 1234"},
+                    auth=("nem", "testpass"), follow_redirects=False)
+    code = r.headers["location"].split("pack_created:")[1]
+    html = client.get("/admin", auth=("nem", "testpass")).text
+    assert code in html and "PO 1234" in html and "<caption>" in html
+
+
+def test_braille_codes_change_output(site):
+    client, jobs, calls, db = site
+    oid1, _ = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], code="ueb2"))
+    oid2, _ = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], code="ueb1", math="nemeth"))
+    jobs.process(oid1); jobs.process(oid2)
+    a = open(os.path.join(jobs.order_dir(oid1), "tactile.pdf"), "rb").read()
+    b = open(os.path.join(jobs.order_dir(oid2), "tactile.pdf"), "rb").read()
+    assert a != b

@@ -1,0 +1,309 @@
+"""Scene (from the AI reading) -> refined geometry -> paginated tactile PDF.
+
+Scene format (coordinates are pixels in the image the AI was shown):
+{
+  "status": "ok" | "simplified" | "not_workable",  "status_reason": str,
+  "title": str, "description": str,
+  "items": [
+    {"type": "text", "segments": [{"text": ...} | {"mathml": ..., "text": ...}]},
+    {"type": "figure", "number": "1)" | null,
+     "shapes": [{"kind": "line|polyline|polygon|arrow|ellipse",
+                 "points": [[x, y], ...], "center": [x, y], "radius": [rx, ry],
+                 "weight": "main|detail", "dashed": bool, "filled": bool}],
+     "right_angles": [{"corner": [x, y]}],
+     "labels": [{"segments": [...], "anchor": [x, y]}]}
+  ]
+}
+"""
+from __future__ import annotations
+import math, subprocess, os
+import numpy as np, cv2
+from reportlab.pdfgen import canvas
+from reportlab.lib.units import mm
+
+from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
+                            ellipse_pts)
+from app.braille import rich_cells, translator
+
+KEY_RESERVE = LINE_PITCH * 3.2
+WIDTH = {"main": 1.5, "detail": 1.0}
+
+
+# ---------------------------------------------------------------- refinement
+class Refiner:
+    """Snap AI-estimated straight edges onto the real ink in the image."""
+
+    def __init__(self, image_path: str):
+        g = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
+        self.h, self.w = g.shape
+        self.ink = cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                         cv2.THRESH_BINARY_INV, 31, 15)
+        ys, xs = np.nonzero(self.ink)
+        self.P = np.stack([xs, ys], 1).astype(float)
+        self.diag = math.hypot(self.w, self.h)
+
+    def fit(self, p, q, band=12, trim=0.18):
+        p, q = np.asarray(p, float), np.asarray(q, float)
+        d = q - p; L = np.linalg.norm(d)
+        if L < 25:
+            return None
+        u = d / L; n = np.array([-u[1], u[0]])
+        R = self.P - p
+        t, s = R @ u, R @ n
+        pts = self.P[(t > trim*L) & (t < (1-trim)*L) & (np.abs(s) < band)]
+        if len(pts) < max(15, 0.25*L*(1-2*trim)):    # not enough ink along it: leave as drawn
+            return None
+        for b2 in (None, 3.0):
+            if b2:
+                dist = np.abs((pts - [x0, y0]) @ np.array([-vy, vx]))
+                pts = pts[dist < b2]
+                if len(pts) < 10:
+                    return None
+            vx, vy, x0, y0 = cv2.fitLine(pts.astype(np.float32), cv2.DIST_HUBER, 0, .01, .01).ravel()
+        dirn = np.array([vx, vy])
+        if abs(np.dot(dirn, u)) < math.cos(math.radians(8)):   # fitted something else
+            return None
+        return np.array([x0, y0]), dirn, pts
+
+    @staticmethod
+    def intersect(l1, l2):
+        (p1, d1), (p2, d2) = l1, l2
+        A = np.array([d1, -d2]).T
+        if abs(np.linalg.det(A)) < 0.05:
+            return None
+        t = np.linalg.solve(A, p2 - p1)
+        return p1 + t[0]*d1
+
+    @staticmethod
+    def project(p, line):
+        p0, d = line
+        return p0 + np.dot(np.asarray(p, float) - p0, d) * d
+
+    def refine_shape(self, sh, right_corners):
+        pts = [np.asarray(p, float) for p in sh.get("points", [])]
+        kind = sh["kind"]
+        if kind == "ellipse" or len(pts) < 2:
+            return sh, []
+        closed = kind == "polygon"
+        n = len(pts)
+        edges = [(i, (i+1) % n) for i in range(n if closed else n-1)]
+        fits = [self.fit(pts[a], pts[b]) for a, b in edges]
+        lines = [(f[0], f[1]) if f else None for f in fits]
+        # right-angle marks: square the shorter leg against the longer one
+        for c in right_corners:
+            if not closed:
+                break
+            k = int(np.argmin([np.linalg.norm(p - c) for p in pts]))
+            if np.linalg.norm(pts[k] - c) > 0.03*self.diag:
+                continue
+            e_in, e_out = (k-1) % n, k
+            if lines[e_in] is None or lines[e_out] is None:
+                continue
+            length = lambda e: np.linalg.norm(pts[edges[e][1]] - pts[edges[e][0]])
+            lo, sh_e = sorted([e_in, e_out], key=length, reverse=True)
+            dl = lines[lo][1]
+            lines[sh_e] = (fits[sh_e][2].mean(0), np.array([-dl[1], dl[0]]))
+        new = [p.copy() for p in pts]
+        for i in range(n):
+            prev_e = (i-1) % len(edges) if closed else i-1
+            next_e = i if (closed or i < n-1) else None
+            lp = lines[prev_e] if (prev_e is not None and prev_e >= 0) else None
+            ln = lines[next_e] if next_e is not None else None
+            cand = None
+            if lp is not None and ln is not None:
+                cand = self.intersect(lp, ln)
+            elif lp is not None:
+                cand = self.project(pts[i], lp)
+            elif ln is not None:
+                cand = self.project(pts[i], ln)
+            if cand is not None and np.linalg.norm(cand - pts[i]) < max(6, 0.015*self.diag):
+                new[i] = cand
+        out = dict(sh); out["points"] = [list(map(float, p)) for p in new]
+        dirs = [l[1] for l in lines if l is not None]
+        return out, dirs
+
+
+def rotate_scene(scene, angle_deg, cx, cy):
+    a = math.radians(angle_deg); c, s = math.cos(a), math.sin(a)
+    rot = lambda p: [cx + (p[0]-cx)*c - (p[1]-cy)*s, cy + (p[0]-cx)*s + (p[1]-cy)*c]
+    for it in scene["items"]:
+        if it["type"] != "figure":
+            continue
+        for sh in it["shapes"]:
+            if "points" in sh: sh["points"] = [rot(p) for p in sh["points"]]
+            if "center" in sh: sh["center"] = rot(sh["center"])
+        for r in it.get("right_angles", []): r["corner"] = rot(r["corner"])
+        for lb in it.get("labels", []): lb["anchor"] = rot(lb["anchor"])
+
+
+def refine_scene(scene, image_path):
+    """Refine straight edges and straighten page tilt. Returns (scene, report)."""
+    R = Refiner(image_path)
+    tilts, moved = [], 0
+    for it in scene["items"]:
+        if it["type"] != "figure":
+            continue
+        corners = [np.asarray(r["corner"], float) for r in it.get("right_angles", [])]
+        new_shapes = []
+        for sh in it["shapes"]:
+            if sh["kind"] in ("line", "polyline", "polygon", "arrow"):
+                ref, dirs = R.refine_shape(sh, corners)
+                moved += sum(1 for a, b in zip(ref["points"], sh["points"]) if a != list(map(float, b)))
+                for d in dirs:
+                    ang = math.degrees(math.atan2(d[1], d[0])) % 180
+                    for target in (0, 90, 180):
+                        if abs(ang - target) < 6:
+                            tilts.append(ang - target)
+                new_shapes.append(ref)
+            else:
+                new_shapes.append(sh)
+        it["shapes"] = new_shapes
+        # move right-angle corners onto the refined vertex
+        for r in it.get("right_angles", []):
+            verts = [p for sh in new_shapes for p in sh.get("points", [])]
+            if verts:
+                c = np.asarray(r["corner"], float)
+                r["corner"] = min(verts, key=lambda p: np.linalg.norm(np.asarray(p) - c))
+    tilt = float(np.median(tilts)) if len(tilts) >= 3 else 0.0
+    if abs(tilt) > 0.3:
+        rotate_scene(scene, -tilt, R.w/2, R.h/2)
+    return scene, {"tilt_corrected_deg": round(-tilt, 2), "vertices_snapped": moved, "edges_measured": len(tilts)}
+
+
+# ---------------------------------------------------------------- layout
+def figure_bbox(fig):
+    pts = []
+    for sh in fig["shapes"]:
+        pts += sh.get("points", [])
+        if sh["kind"] == "ellipse":
+            (cx, cy), (rx, ry) = sh["center"], sh["radius"]
+            pts += [[cx-rx, cy-ry], [cx+rx, cy+ry]]
+    pts += [lb["anchor"] for lb in fig.get("labels", [])]
+    a = np.array(pts, float)
+    return a.min(0), a.max(0)
+
+
+def target_long_side(fig):
+    n = len(fig.get("labels", [])) * 8 + len(fig["shapes"]) * 3
+    return float(np.clip(45 + n, 70, 186))
+
+
+class Layout:
+    def __init__(self, title, code, math_code):
+        self.code, self.math = code, math_code
+        self.tr = translator(code, math_code)
+        self.title = title
+        self.pages: list[Page] = []
+        self.notes: list[str] = []
+        self.new_page()
+
+    def cells(self, segments):
+        return rich_cells(segments, self.code, self.math)
+
+    def new_page(self):
+        p = Page(None, tr=self.tr)
+        y = p.place_lines(self.cells([{"text": self.title}]), MARGIN, MARGIN) if self.title else MARGIN
+        p.top = y + LINE_PITCH * 0.4
+        self.y = p.top
+        self.pages.append(p)
+        self.page = p
+
+    def room(self):
+        return PAGE_H - MARGIN - KEY_RESERVE - self.y
+
+    def add_text(self, segments):
+        cells = self.cells(segments)
+        lines_needed = max(1, math.ceil(len(cells) / 30))
+        if lines_needed * LINE_PITCH > self.room():
+            self.new_page()
+        self.y = self.page.place_lines(cells, MARGIN, self.y) + LINE_PITCH * 0.3
+
+    def add_figure(self, fig):
+        (mx, my), (Mx, My) = figure_bbox(fig)
+        bw, bh = max(Mx - mx, 1), max(My - my, 1)
+        has_num = bool(fig.get("number"))
+        pad = 14
+        x_left = MARGIN + (34 if has_num else 6)
+        avail_w = PAGE_W - MARGIN - 6 - x_left
+        s = min(avail_w / bw, target_long_side(fig) / max(bw, bh))
+        full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*pad
+        s = min(s, full_h / bh)
+        fig_h = bh * s
+        if fig_h + 2*pad > self.room():
+            if self.y > self.page.top + 1 or self.page.key:
+                self.new_page()
+        top = self.y
+        p = self.page
+        if has_num:
+            p.place_text(self.cells([{"text": fig["number"]}]), MARGIN, top)
+        ox = x_left + (avail_w - bw*s) / 2
+        oy = top + pad
+        T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
+        for sh in fig["shapes"]:
+            w = WIDTH.get(sh.get("weight", "main"), 1.5)
+            dash = (3, 2) if sh.get("dashed") else None
+            if sh["kind"] == "ellipse":
+                (cx, cy) = T(sh["center"]); rx, ry = sh["radius"][0]*s, sh["radius"][1]*s
+                fill = sh.get("filled", False) and math.pi*rx*ry < 150
+                p.add(ellipse_pts(cx, cy, rx, ry), w, closed=True, fill=fill, dash=dash)
+                continue
+            pts = [T(q) for q in sh["points"]]
+            if len(pts) < 2:
+                continue
+            closed = sh["kind"] == "polygon"
+            fill = False
+            if sh.get("filled") and closed:
+                area = abs(cv2.contourArea(np.array(pts, np.float32)))
+                fill = area < 150
+            p.add(pts, w, closed=closed, fill=fill, dash=dash)
+            if sh["kind"] == "arrow":
+                tip, prev = np.array(pts[-1]), np.array(pts[-2])
+                d = (tip - prev) / max(np.linalg.norm(tip - prev), 1e-6); nrm = np.array([-d[1], d[0]])
+                base = tip - d*8
+                p.add([tuple(tip), tuple(base + nrm*3.5), tuple(base - nrm*3.5)], 0.8, closed=True, fill=True)
+        for r in fig.get("right_angles", []):
+            c = np.array(T(r["corner"]))
+            legs = []
+            for sh in fig["shapes"]:
+                P = [np.array(T(q)) for q in sh.get("points", [])]
+                for i, q in enumerate(P):
+                    if np.linalg.norm(q - c) < 1.0:
+                        nb = [P[(i-1) % len(P)], P[(i+1) % len(P)]] if sh["kind"] == "polygon" else \
+                             [P[j] for j in (i-1, i+1) if 0 <= j < len(P)]
+                        legs += [(b - c) / max(np.linalg.norm(b - c), 1e-6) for b in nb]
+            if len(legs) >= 2:
+                a, b = legs[0]*5, legs[1]*5
+                p.add([tuple(c+a), tuple(c+a+b), tuple(c+b)], 1.0)
+        p.bounds = (MARGIN, top, PAGE_W - MARGIN, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
+        for lb in fig.get("labels", []):
+            try:
+                p.label(self.cells(lb["segments"]), *T(lb["anchor"]))
+            except RuntimeError:
+                self.notes.append("A label could not be placed clearly and needs review.")
+        p.bounds = None
+        self.y = top + fig_h + 2*pad
+
+    def render(self, pdf_path):
+        c = canvas.Canvas(pdf_path, pagesize=(PAGE_W*mm, PAGE_H*mm))
+        for p in self.pages:
+            p.draw(c)
+        c.save()
+
+
+def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
+    lay = Layout(scene.get("title", ""), code, math_code)
+    for it in scene["items"]:
+        if it["type"] == "text":
+            lay.add_text(it["segments"])
+        elif it["type"] == "figure" and it.get("shapes"):
+            lay.add_figure(it)
+    lay.render(pdf_path)
+    qa = [p.qa() for p in lay.pages]
+    return {"pages": len(lay.pages), "qa": qa, "notes": lay.notes,
+            "min_clearance_mm": min([q["min_clearance_mm"] for q in qa if q["min_clearance_mm"] is not None], default=None)}
+
+
+def previews(pdf_path, out_dir, dpi=60):
+    os.makedirs(out_dir, exist_ok=True)
+    subprocess.run(["pdftoppm", "-r", str(dpi), "-png", pdf_path, os.path.join(out_dir, "page")], check=True)
+    return sorted(f for f in os.listdir(out_dir) if f.startswith("page") and f.endswith(".png"))

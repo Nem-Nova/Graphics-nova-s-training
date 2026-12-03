@@ -1,0 +1,100 @@
+"""Background worker: uploaded pages -> AI reading -> refined tactile PDF + proof previews."""
+from __future__ import annotations
+import json, logging, os, queue, shutil, subprocess, threading, traceback
+from app import config, db, mailer
+from app.ai import prepare_image, read_page
+from app.convert import refine_scene, build_pdf, previews
+from app.pricing import order_price_cents
+
+log = logging.getLogger("jobs")
+_q: "queue.Queue[str]" = queue.Queue()
+_started = False
+
+# Tests swap this for a stand-in so no real API call is made.
+AI_READ = read_page
+
+
+def order_dir(oid):
+    return os.path.join(config.DATA_DIR, "orders", oid)
+
+
+def enqueue(oid):
+    _q.put(oid)
+
+
+def start():
+    global _started
+    if _started:
+        return
+    _started = True
+    for o in db.all_("SELECT id FROM orders WHERE status IN ('queued','processing','revising')"):
+        _q.put(o["id"])
+    threading.Thread(target=_loop, daemon=True, name="converter").start()
+
+
+def _loop():
+    while True:
+        oid = _q.get()
+        try:
+            process(oid)
+        except Exception:
+            log.error("order %s failed:\n%s", oid, traceback.format_exc())
+            db.update_order(oid, status="failed", error=traceback.format_exc()[-2000:])
+            o = db.one("SELECT * FROM orders WHERE id=?", oid)
+            mailer.send(config.NOTIFY_EMAIL, f"Tactile order {oid} failed",
+                        f"Order {oid} for {o and o['email']} failed during conversion. See the admin page.")
+
+
+def process(oid: str):
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    if not o or o["status"] not in ("queued", "processing", "revising"):
+        return
+    revising = o["status"] == "revising"
+    db.update_order(oid, status="processing")
+    d = order_dir(oid)
+    pages = sorted(f for f in os.listdir(d) if f.startswith("src-") and f.endswith(".png"))
+    scenes, pdfs, notes, reports = [], [], [], []
+    workable = 0
+    for i, src in enumerate(pages, 1):
+        prepared = os.path.join(d, f"ai-{i}.png")
+        if not os.path.exists(prepared):
+            prepare_image(os.path.join(d, src), prepared)
+        scene_path = os.path.join(d, f"scene-{i}.json")
+        previous = json.load(open(scene_path)) if (revising and os.path.exists(scene_path)) else None
+        scene = AI_READ(prepared, purpose=o["purpose"] or "",
+                        feedback=(o["feedback"] or "") if revising else "", previous=previous)
+        json.dump(scene, open(scene_path, "w"))
+        scenes.append(scene)
+        if scene["status"] == "not_workable" or not scene["items"]:
+            notes.append(f"Page {i}: {scene.get('status_reason') or 'could not be made tactile.'}")
+            continue
+        workable += 1
+        refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
+        pdf = os.path.join(d, f"out-{i}.pdf")
+        res = build_pdf(refined, pdf, o["code"], o["math_code"])
+        reports.append({"page": i, **rep, **{k: res[k] for k in ("pages", "min_clearance_mm")}})
+        notes += [f"Page {i}: {n}" for n in res["notes"]]
+        if scene["status"] == "simplified" and scene.get("status_reason"):
+            notes.append(f"Page {i} was simplified: {scene['status_reason']}")
+        pdfs.append(pdf)
+
+    description = "\n\n".join(s.get("description", "") for s in scenes if s.get("description"))
+    if not pdfs:
+        db.update_order(oid, status="not_workable", description=description,
+                        status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
+                        notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0)
+        return
+    final = os.path.join(d, "tactile.pdf")
+    if len(pdfs) == 1:
+        shutil.copy(pdfs[0], final)
+    else:
+        subprocess.run(["pdfunite", *pdfs, final], check=True)
+    prev = os.path.join(d, "preview")
+    shutil.rmtree(prev, ignore_errors=True)
+    n_tactile = len(previews(final, prev))
+    db.update_order(oid, status="proof", description=description, notes=json.dumps(notes),
+                    report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
+                    tactile_pages=n_tactile, price_cents=order_price_cents(workable), error=None)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    mailer.send(o["email"], "Your tactile graphic proof is ready",
+                f"Your proof is ready to review and approve:\n{config.PUBLIC_URL}/o/{oid}?t={o['token']}\n\nNova's Training")

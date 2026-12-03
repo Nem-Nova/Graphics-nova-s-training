@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set err = dict(errors) %}
+{% block title %}Page packs{% endblock %}
+{% block main %}
+<h1>Page packs</h1>
+{% if msg == 'cancelled' %}<div class="notice bad" role="alert">Payment was cancelled. You have not been charged.</div>{% endif %}
+{% if msg == 'payment_failed' %}<div class="notice bad" role="alert">The payment did not go through. You have not been charged.</div>{% endif %}
+<p>Buy pages ahead of time and use them on any order. You get a pack code to enter when you approve a proof. Pages don't expire.</p>
+{% include "_errors.html" %}
+<form method="post" action="/packs/buy" novalidate>
+  <fieldset class="field{{ ' has-error' if 'pack' in err }}" id="pack">
+    <legend>Choose a pack</legend>
+    {% if 'pack' in err %}<p class="error">{{ err['pack'] }}</p>{% endif %}
+    {% for k, p in packs.items() %}
+    <div class="choice"><input type="radio" id="pack-{{ k }}" name="pack" value="{{ k }}"{{ ' checked' if (form.pack or 'pack10') == k }}>
+      <label for="pack-{{ k }}">{{ p.name }}: {{ dollars(p.cents) }} ({{ dollars((p.cents / p.pages)|round|int) }} per page)</label></div>
+    {% endfor %}
+  </fieldset>
+  <div class="field{{ ' has-error' if 'email' in err }}">
+    <label for="email">Email address</label>
+    <p class="hint" id="email-hint">We send your pack code here.</p>
+    {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
+    <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}" aria-describedby="email-hint">
+  </div>
+  <button type="submit">Buy with PayPal</button>
+</form>
+<p>Paying by school purchase order? Email <a href="mailto:Nem@novakovic.biz">Nem@novakovic.biz</a> and we'll send an invoice.</p>
+{% endblock %}

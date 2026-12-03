@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Your page pack{% endblock %}
+{% block main %}
+<h1>Your page pack is ready</h1>
+<div class="notice" role="status">
+  <p>Your pack code is</p>
+  <p class="code">{{ p.code }}</p>
+  <p>It's good for {{ p.pages_left }} of {{ p.pages_total }} pages. We emailed it to {{ p.email }}. Keep it somewhere safe.</p>
+</div>
+<p>To use it, <a href="/">start an order</a>, and enter the code when you approve your proof.</p>
+{% endblock %}

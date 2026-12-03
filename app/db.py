@@ -1,0 +1,51 @@
+import sqlite3, os, json, time, threading
+from app import config
+
+_local = threading.local()
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders(
+  id TEXT PRIMARY KEY, token TEXT NOT NULL, email TEXT NOT NULL, name TEXT,
+  created REAL, updated REAL, status TEXT, code TEXT, math_code TEXT, purpose TEXT,
+  source_pages INTEGER DEFAULT 0, workable_pages INTEGER DEFAULT 0, tactile_pages INTEGER DEFAULT 0,
+  price_cents INTEGER DEFAULT 0, paid_via TEXT, paid_at REAL, paypal_order_id TEXT, pack_code TEXT,
+  revisions INTEGER DEFAULT 0, feedback TEXT, description TEXT, status_reason TEXT, notes TEXT, error TEXT,
+  report TEXT);
+CREATE TABLE IF NOT EXISTS packs(
+  code TEXT PRIMARY KEY, email TEXT, pages_total INTEGER, pages_left INTEGER, created REAL,
+  source TEXT, paypal_order_id TEXT, status TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS pack_uses(code TEXT, order_id TEXT, pages INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS payments(
+  paypal_order_id TEXT PRIMARY KEY, kind TEXT, ref TEXT, amount_cents INTEGER, status TEXT,
+  created REAL, captured REAL, raw TEXT);
+"""
+
+
+def conn():
+    c = getattr(_local, "c", None)
+    if c is None:
+        os.makedirs(config.DATA_DIR, exist_ok=True)
+        c = sqlite3.connect(os.path.join(config.DATA_DIR, "graphics.db"), timeout=30, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript(SCHEMA)
+        _local.c = c
+    return c
+
+
+def one(sql, *a):
+    r = conn().execute(sql, a).fetchone()
+    return dict(r) if r else None
+
+
+def all_(sql, *a):
+    return [dict(r) for r in conn().execute(sql, a).fetchall()]
+
+
+def run(sql, *a):
+    return conn().execute(sql, a)
+
+
+def update_order(oid, **kw):
+    kw["updated"] = time.time()
+    cols = ", ".join(f"{k}=?" for k in kw)
+    run(f"UPDATE orders SET {cols} WHERE id=?", *kw.values(), oid)

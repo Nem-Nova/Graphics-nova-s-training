@@ -1,7 +1,7 @@
 """Score the scan-recovered triangles against the original vector worksheet."""
 import json, math, warnings, numpy as np
 warnings.filterwarnings("ignore"); import pymupdf
-pg = pymupdf.open("dl/pythag.pdf")[0]
+pg = pymupdf.open("samples/pythag.pdf")[0]
 segs = [[(q.x, q.y) for it in d["items"] for q in it[1:] if hasattr(q, "x")] for d in pg.get_drawings() if len(d["items"]) == 1]
 tris = []
 for s in (s for s in segs if math.dist(*s) > 25):

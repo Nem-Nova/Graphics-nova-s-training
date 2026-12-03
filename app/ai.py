@@ -1,0 +1,145 @@
+"""AI vision step: one page image -> tactile "scene" (see app/convert.py).
+
+Calls the Claude Messages API with the image and forces a structured answer
+through a tool schema. Coordinates come back in pixels of the image we send.
+"""
+from __future__ import annotations
+import base64, json, os
+import httpx
+
+API_URL = "https://api.anthropic.com/v1/messages"
+MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
+MAX_SIDE = 1568   # long edge we send; coordinates are in this image's pixels
+
+SEGMENTS = {
+    "type": "array",
+    "description": "Text in reading order. Use {text} for words and {mathml, text} for any math "
+                   "(numbers with operators, variables, roots, fractions, exponents, degree measures).",
+    "items": {"type": "object", "properties": {
+        "text": {"type": "string"},
+        "mathml": {"type": "string", "description": "Presentation MathML, e.g. <math><mn>65</mn><mo>°</mo></math>"}}},
+}
+POINT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+
+SCENE_TOOL = {
+    "name": "submit_tactile_plan",
+    "description": "Submit the tactile graphic plan for this page.",
+    "input_schema": {
+        "type": "object",
+        "required": ["status", "title", "description", "items"],
+        "properties": {
+            "status": {"type": "string", "enum": ["ok", "simplified", "not_workable"]},
+            "status_reason": {"type": "string", "description": "What was simplified or why it cannot be made tactile. Written to the customer."},
+            "title": {"type": "string", "description": "Short title (the worksheet or picture title)."},
+            "description": {"type": "string", "description": "Plain-language description of what the tactile version shows, for the customer's proof (2-5 sentences)."},
+            "items": {"type": "array", "description": "Everything to keep, in reading order.", "items": {
+                "type": "object", "required": ["type"],
+                "properties": {
+                    "type": {"type": "string", "enum": ["text", "figure"]},
+                    "segments": SEGMENTS,
+                    "number": {"type": "string", "description": "Problem/figure number exactly as printed, e.g. '3)'."},
+                    "shapes": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
+                        "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse"]},
+                        "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip."},
+                        "center": POINT, "radius": POINT,
+                        "weight": {"type": "string", "enum": ["main", "detail"]},
+                        "dashed": {"type": "boolean"}, "filled": {"type": "boolean"}}}},
+                    "right_angles": {"type": "array", "items": {"type": "object", "properties": {"corner": POINT}}},
+                    "labels": {"type": "array", "items": {"type": "object", "required": ["segments", "anchor"], "properties": {
+                        "segments": SEGMENTS,
+                        "anchor": {**POINT, "description": "Point ON the thing the label names: a side's midpoint, inside an angle near its vertex, or on the object."}}}},
+                }}},
+        },
+    },
+}
+
+SYSTEM = """You are an expert tactile graphics transcriber following the BANA Guidelines and Standards for Tactile Graphics.
+You receive one page image (a worksheet, diagram, chart, map or photo) and produce a plan for a tactile version that a blind student will read by touch on swell paper.
+
+Principles:
+- Keep only what the reader needs for the stated purpose. Remove decoration, shading, color, borders, clip art, answer blanks and name/date lines.
+- Draw shapes as simple outlines with as few vertices as faithfully represent them. Straight edges must be straight; give vertices precisely (we snap them to the ink).
+- Every label must be attached to what it names: put its anchor ON the side (midpoint), INSIDE the angle near its vertex, or on the object.
+- Mark right angles with right_angles when the print shows a right-angle box.
+- Rays/arrows: use kind "arrow" with the tip as the last point.
+- Charts: redraw from the data (axes, bars, gridlines) rather than tracing; label axes and values.
+- Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose. If it cannot be made understandable by touch, set status "not_workable" and explain why in status_reason.
+- If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
+- Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
+- Coordinates are pixels in the image as given (origin top-left)."""
+
+
+def prepare_image(path_in: str, path_out: str) -> tuple[int, int]:
+    """Normalise an uploaded page image for the AI step; returns (w, h)."""
+    import cv2
+    img = cv2.imread(path_in, cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("unreadable image")
+    h, w = img.shape[:2]
+    s = min(1.0, MAX_SIDE / max(h, w))
+    if s < 1.0:
+        img = cv2.resize(img, (int(w*s), int(h*s)), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(path_out, img)
+    return img.shape[1], img.shape[0]
+
+
+def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
+              api_key: str | None = None, client: httpx.Client | None = None) -> dict:
+    api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
+    import cv2
+    h, w = cv2.imread(image_path).shape[:2]
+    data = base64.standard_b64encode(open(image_path, "rb").read()).decode()
+    text = (f"Image size: {w} x {h} pixels.\n"
+            f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n")
+    if previous is not None:
+        text += ("\nYour previous plan is below. The customer asked for these changes; revise the plan accordingly "
+                 f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
+    text += "\nCall submit_tactile_plan with the plan."
+    body = {
+        "model": MODEL, "max_tokens": 16000, "system": SYSTEM,
+        "tools": [SCENE_TOOL], "tool_choice": {"type": "tool", "name": "submit_tactile_plan"},
+        "messages": [{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
+            {"type": "text", "text": text}]}],
+    }
+    own = client is None
+    client = client or httpx.Client(timeout=180)
+    try:
+        r = client.post(API_URL, json=body, headers={
+            "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+        r.raise_for_status()
+        msg = r.json()
+    finally:
+        if own:
+            client.close()
+    for block in msg.get("content", []):
+        if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
+            return validate_scene(block["input"], w, h)
+    raise RuntimeError("AI did not return a plan")
+
+
+def validate_scene(scene: dict, w: int, h: int) -> dict:
+    """Drop malformed parts instead of failing the whole order."""
+    inside = lambda p: isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) \
+        and -0.05*w <= p[0] <= 1.05*w and -0.05*h <= p[1] <= 1.05*h
+    items = []
+    for it in scene.get("items", []):
+        if it.get("type") == "text" and it.get("segments"):
+            items.append({"type": "text", "segments": it["segments"]})
+        elif it.get("type") == "figure":
+            shapes = []
+            for sh in it.get("shapes", []):
+                if sh.get("kind") == "ellipse":
+                    if inside(sh.get("center")) and isinstance(sh.get("radius"), list) and len(sh["radius"]) == 2:
+                        shapes.append(sh)
+                elif len([p for p in sh.get("points", []) if inside(p)]) >= 2:
+                    sh["points"] = [p for p in sh["points"] if inside(p)]
+                    shapes.append(sh)
+            if not shapes:
+                continue
+            labels = [lb for lb in it.get("labels", []) if inside(lb.get("anchor")) and lb.get("segments")]
+            ras = [r for r in it.get("right_angles", []) if inside(r.get("corner"))]
+            items.append({"type": "figure", "number": it.get("number"), "shapes": shapes,
+                          "labels": labels, "right_angles": ras})
+    return {"status": scene.get("status", "ok"), "status_reason": scene.get("status_reason", ""),
+            "title": scene.get("title", "")[:120], "description": scene.get("description", ""), "items": items}

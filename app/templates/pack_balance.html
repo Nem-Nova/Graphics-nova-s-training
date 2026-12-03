@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Pack balance{% endblock %}
+{% block main %}
+<h1>Check a pack balance</h1>
+<form method="get" action="/packs/balance">
+  <label for="code">Pack code</label>
+  <input type="text" id="code" name="code" value="{{ code }}" autocomplete="off">
+  <button type="submit">Check balance</button>
+</form>
+{% if looked %}
+<div role="status" class="notice{{ ' bad' if not p }}">
+{% if p %}<p>{{ p.code }} has {{ p.pages_left }} of {{ p.pages_total }} pages left.</p>{% else %}<p>That pack code was not found.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Order {{ o.id }}{% endblock %}
+{% block main %}
+<h1>Tactile graphics order {{ o.id }}</h1>
+{% set messages = {
+  'paid': 'Payment received. Thank you!',
+  'cancelled': 'Payment was cancelled. Your proof is still here whenever you are ready.',
+  'payment_failed': 'The payment did not go through. You have not been charged. Please try again.',
+  'pack_unknown': 'That pack code was not found. Check the code and try again.',
+  'pack_short': 'That pack does not have enough pages left for this order.',
+  'empty_feedback': 'Please describe what you would like changed.',
+  'revision_limit': 'This order has reached the limit of ' ~ config.MAX_REVISIONS ~ ' revisions. Please start a new order or contact us.'} %}
+{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid',) }}" role="alert">{{ messages[msg] }}</div>{% endif %}
+
+<div id="status" role="status" aria-live="polite" class="status" data-status="{{ o.status }}"
+     data-url="/o/{{ o.id }}/status.json?t={{ t }}">{{ status_text }}</div>
+
+{% if new %}
+<div class="notice"><p><strong>Keep this page's link.</strong> It is the only way back to your order. We also emailed it to {{ o.email }}.</p>
+<p class="mono">{{ link }}</p></div>
+{% endif %}
+
+{% if o.status in ('queued', 'processing', 'revising') %}
+<p>You can stay on this page; we'll tell you when the proof is ready. Or come back later using your link.</p>
+<p id="ready-link" hidden><a href="/o/{{ o.id }}?t={{ t }}">Show my proof</a></p>
+<noscript><p><a href="/o/{{ o.id }}?t={{ t }}">Check again</a></p></noscript>
+
+{% elif o.status == 'proof' %}
+<h2>Your proof</h2>
+<p>{{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} converted into {{ o.tactile_pages }} tactile page{{ 's' if o.tactile_pages != 1 }}, in {{ TEXT_NAMES[o.code] }} for words and {{ MATH_NAMES[o.math_code] }} for math.</p>
+<h3>What the tactile version shows</h3>
+{% for para in (o.description or '').split('\n\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+{% if notes %}<h3>Please note</h3><ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+<h3>Page previews</h3>
+<p>These show where the raised lines and braille will be.</p>
+<ul class="previews">
+{% for p in previews %}<li><img src="/o/{{ o.id }}/preview/{{ p }}?t={{ t }}" alt="Preview of tactile page {{ loop.index }} of {{ previews|length }}" width="306" height="396"></li>{% endfor %}
+</ul>
+
+<h2>Approve and pay {{ dollars(o.price_cents) }}</h2>
+<form method="post" action="/o/{{ o.id }}/pay/paypal?t={{ t }}">
+  <button type="submit">Approve and pay with PayPal</button>
+</form>
+<form method="post" action="/o/{{ o.id }}/pay/pack?t={{ t }}" class="inline">
+  <h3>Or use a page pack</h3>
+  <label for="pack_code">Pack code</label>
+  <p class="hint" id="pack-hint">This order uses {{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} from your pack.</p>
+  <input type="text" id="pack_code" name="pack_code" autocomplete="off" aria-describedby="pack-hint">
+  <button type="submit">Approve and use pack</button>
+</form>
+
+<h2>Request changes</h2>
+{% if o.revisions < config.MAX_REVISIONS %}
+<form method="post" action="/o/{{ o.id }}/revise?t={{ t }}">
+  <label for="feedback">What should we change?</label>
+  <p class="hint" id="fb-hint">For example: "leave out the background trees" or "label the three angles". You have {{ config.MAX_REVISIONS - o.revisions }} revision{{ 's' if config.MAX_REVISIONS - o.revisions != 1 }} left.</p>
+  <textarea id="feedback" name="feedback" rows="4" aria-describedby="fb-hint"></textarea>
+  <button type="submit">Send changes</button>
+</form>
+{% else %}<p>You've used all {{ config.MAX_REVISIONS }} revisions for this order.</p>{% endif %}
+
+{% elif o.status == 'paid' %}
+<h2>Download</h2>
+<p><a class="button" href="/o/{{ o.id }}/download?t={{ t }}">Download your tactile graphics (PDF, {{ o.tactile_pages }} page{{ 's' if o.tactile_pages != 1 }})</a></p>
+<h3>Printing tips</h3>
+<ul>
+  <li>Swell paper: print at 100% size (no "fit to page"), black ink only, then run the sheet through your fuser.</li>
+  <li>Graphics embosser: print the PDF through your embosser's driver at actual size.</li>
+</ul>
+
+{% elif o.status in ('not_workable', 'failed') %}
+<h2>What happened</h2>
+<p>{{ o.status_reason or status_text }}</p>
+<p><a href="/">Start a new order</a></p>
+{% endif %}
+{% endblock %}

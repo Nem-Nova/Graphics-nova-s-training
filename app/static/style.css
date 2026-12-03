@@ -1,0 +1,27 @@
+:root { --ink:#1a1a1a; --bg:#fff; --accent:#0b5394; --bad:#a10000; --soft:#f2f5f9; }
+* { box-sizing: border-box; }
+body { margin:0; font:1.125rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+.skip { position:absolute; left:-999px; } .skip:focus { left:1rem; top:1rem; background:#fff; padding:.5rem; z-index:9; }
+header, main, footer { max-width:48rem; margin:0 auto; padding:1rem; }
+header { border-bottom:2px solid var(--accent); }
+.brand a { font-weight:700; font-size:1.3rem; color:var(--accent); text-decoration:none; }
+nav ul { list-style:none; padding:0; display:flex; flex-wrap:wrap; gap:1rem; margin:.25rem 0 0; }
+a { color:var(--accent); } a:focus, button:focus, input:focus, textarea:focus { outline:3px solid #f1a208; outline-offset:2px; }
+.field { margin:1.25rem 0; border:0; padding:0; }
+fieldset.field { border:1px solid #ccd; padding:.75rem 1rem; }
+legend, label { font-weight:600; }
+.choice { display:flex; gap:.5rem; align-items:flex-start; margin:.35rem 0; } .choice label { font-weight:400; }
+input[type=text], input[type=email], input[type=number], textarea, input[type=file] { display:block; width:100%; font:inherit; padding:.5rem; border:2px solid #556; border-radius:4px; margin-top:.25rem; }
+input[type=radio], input[type=checkbox] { width:1.3rem; height:1.3rem; margin-top:.25rem; flex:none; }
+.hint { color:#444; margin:.2rem 0; font-size:1rem; }
+.error { color:var(--bad); font-weight:600; margin:.2rem 0; } .has-error input, .has-error textarea { border-color:var(--bad); }
+button, .button { display:inline-block; font:inherit; font-weight:700; background:var(--accent); color:#fff; border:0; border-radius:6px; padding:.7rem 1.2rem; cursor:pointer; text-decoration:none; margin:.5rem 0; }
+.error-summary { border:3px solid var(--bad); padding:.5rem 1rem; margin:1rem 0; }
+.notice { background:var(--soft); border-left:6px solid var(--accent); padding:.6rem 1rem; margin:1rem 0; } .notice.bad { border-color:var(--bad); }
+.status { font-weight:700; font-size:1.2rem; margin:1rem 0; }
+.mono, .code { font-family:ui-monospace, Consolas, monospace; word-break:break-all; } .code { font-size:1.6rem; font-weight:700; letter-spacing:.05em; }
+.previews { list-style:none; padding:0; display:flex; flex-wrap:wrap; gap:1rem; } .previews img { border:1px solid #999; max-width:100%; height:auto; }
+form.inline { margin-top:1rem; }
+table { border-collapse:collapse; width:100%; margin:1rem 0; } th, td { border:1px solid #bbc; padding:.35rem .5rem; text-align:left; vertical-align:top; } caption { text-align:left; font-weight:600; }
+footer { border-top:1px solid #ccd; margin-top:2rem; font-size:1rem; }
+.vh { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block main %}
+<h1>Orders dashboard</h1>
+{% if msg %}<div class="notice" role="status">{% if msg.startswith('pack_created:') %}Pack created: {{ msg.split(':',1)[1] }}{% elif msg == 'pack_invalid' %}Check the email and page count.{% elif msg == 'retried' %}Order sent back for conversion.{% endif %}</div>{% endif %}
+<p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
+
+<h2>Orders</h2>
+<table>
+<caption>Most recent orders first</caption>
+<thead><tr><th scope="col">Order</th><th scope="col">Status</th><th scope="col">Customer</th><th scope="col">Pages</th><th scope="col">Price</th><th scope="col">Paid by</th><th scope="col">Actions</th></tr></thead>
+<tbody>
+{% for o in orders %}
+<tr><th scope="row"><a href="/admin/order/{{ o.id }}">{{ o.id }}</a></th>
+<td>{{ o.status }}{% if o.error %} (error){% endif %}</td><td>{{ o.email }}</td>
+<td>{{ o.workable_pages }} of {{ o.source_pages }} in, {{ o.tactile_pages }} out</td><td>{{ dollars(o.price_cents or 0) }}</td><td>{{ o.paid_via or 'not paid' }}</td>
+<td>{% if o.status in ('failed','not_workable','proof') %}<form method="post" action="/admin/order/{{ o.id }}/retry"><button type="submit">Convert again<span class="vh"> (order {{ o.id }})</span></button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7">No orders yet.</td></tr>{% endfor %}
+</tbody></table>
+
+<h2>Create a pack (for invoices or purchase orders)</h2>
+<form method="post" action="/admin/pack">
+  <label for="a-email">Customer email</label><input type="email" id="a-email" name="email">
+  <label for="a-pages">Pages</label><input type="number" id="a-pages" name="pages" min="1" max="1000" value="10">
+  <label for="a-note">Note (for example, invoice number)</label><input type="text" id="a-note" name="note">
+  <button type="submit">Create pack</button>
+</form>
+
+<h2>Active packs</h2>
+<table>
+<caption>Packs with their remaining pages</caption>
+<thead><tr><th scope="col">Code</th><th scope="col">Customer</th><th scope="col">Pages left</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
+<tbody>
+{% for p in packs %}<tr><th scope="row">{{ p.code }}</th><td>{{ p.email }}</td><td>{{ p.pages_left }} of {{ p.pages_total }}</td><td>{{ p.source }}</td><td>{{ p.note or '' }}</td></tr>
+{% else %}<tr><td colspan="5">No active packs.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

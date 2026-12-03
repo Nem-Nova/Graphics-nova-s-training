@@ -1,0 +1,458 @@
+{
+ "status": "ok",
+ "status_reason": "",
+ "title": "The Pythagorean Theorem and Its Converse",
+ "description": "Pythagorean theorem worksheet: six right triangles with two side lengths given and the third side marked x, plus two problems given as side lengths only.",
+ "items": [
+  {
+   "type": "text",
+   "segments": [
+    {
+     "text": "Find the missing side of each triangle. Round your answers to the nearest tenth if necessary."
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "1)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       170,
+       278
+      ],
+      [
+       175,
+       448
+      ],
+      [
+       247,
+       447
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      175,
+      448
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "12 in"
+      }
+     ],
+     "anchor": [
+      172.5,
+      363.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      211.0,
+      447.5
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "13 in"
+      }
+     ],
+     "anchor": [
+      208.5,
+      362.5
+     ]
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "2)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       701,
+       262
+      ],
+      [
+       704,
+       396
+      ],
+      [
+       804,
+       394
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      704,
+      396
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "4 mi"
+      }
+     ],
+     "anchor": [
+      702.5,
+      329.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "3 mi"
+      }
+     ],
+     "anchor": [
+      754.0,
+      395.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      752.5,
+      328.0
+     ]
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "3)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       132,
+       703
+      ],
+      [
+       258,
+       607
+      ],
+      [
+       330,
+       697
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      258,
+      607
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "11.9 km"
+      }
+     ],
+     "anchor": [
+      195.0,
+      655.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      294.0,
+      652.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "14.7 km"
+      }
+     ],
+     "anchor": [
+      231.0,
+      700.0
+     ]
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "4)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       702,
+       627
+      ],
+      [
+       781,
+       625
+      ],
+      [
+       787,
+       802
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      781,
+      625
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "6.3 mi"
+      }
+     ],
+     "anchor": [
+      741.5,
+      626.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      784.0,
+      713.5
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "15.4 mi"
+      }
+     ],
+     "anchor": [
+      744.5,
+      714.5
+     ]
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "segments": [
+    {
+     "text": "Find the missing side of each triangle. Leave your answers in simplest radical form."
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "5)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       145,
+       1105
+      ],
+      [
+       305,
+       1007
+      ],
+      [
+       308,
+       1100
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      308,
+      1100
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "15 yd"
+      }
+     ],
+     "anchor": [
+      225.0,
+      1056.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      306.5,
+      1053.5
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "13 yd"
+      }
+     ],
+     "anchor": [
+      226.5,
+      1102.5
+     ]
+    }
+   ]
+  },
+  {
+   "type": "figure",
+   "number": "6)",
+   "shapes": [
+    {
+     "kind": "polygon",
+     "points": [
+      [
+       692,
+       1027
+      ],
+      [
+       792,
+       1025
+      ],
+      [
+       798,
+       1197
+      ]
+     ],
+     "weight": "main"
+    }
+   ],
+   "right_angles": [
+    {
+     "corner": [
+      792,
+      1025
+     ]
+    }
+   ],
+   "labels": [
+    {
+     "segments": [
+      {
+       "text": "8 km"
+      }
+     ],
+     "anchor": [
+      742.0,
+      1026.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "x"
+      }
+     ],
+     "anchor": [
+      795.0,
+      1111.0
+     ]
+    },
+    {
+     "segments": [
+      {
+       "text": "16 km"
+      }
+     ],
+     "anchor": [
+      745.0,
+      1112.0
+     ]
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "segments": [
+    {
+     "text": "Find the missing side of each right triangle. Side c is the hypotenuse. Sides a and b are the legs. Leave your answers in simplest radical form."
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "segments": [
+    {
+     "text": "7) "
+    },
+    {
+     "mathml": "<math><mi>a</mi><mo>=</mo><mn>11</mn><mtext>&#xA0;m</mtext><mo>,</mo><mi>c</mi><mo>=</mo><mn>15</mn><mtext>&#xA0;m</mtext></math>",
+     "text": "a = 11 m, c = 15 m"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "segments": [
+    {
+     "text": "8) "
+    },
+    {
+     "mathml": "<math><mi>b</mi><mo>=</mo><msqrt><mn>6</mn></msqrt><mtext>&#xA0;yd</mtext><mo>,</mo><mi>c</mi><mo>=</mo><mn>4</mn><mtext>&#xA0;yd</mtext></math>",
+     "text": "b = \u221a6 yd, c = 4 yd"
+    }
+   ]
+  }
+ ]
+}
