@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 async def lifespan(_app):
     db.conn()
     jobs.start()
+    mailer.start_pairing()
     yield
 
 app = FastAPI(title="Nova's Training Tactile Graphics", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -492,7 +493,7 @@ def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
     interest["mail_30d"] = db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"]
     feedback = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 100")
     return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg,
-                interest=interest, feedback=feedback,
+                interest=interest, feedback=feedback, relay=mailer.relay_status(),
                 status_text=STATUS_TEXT)
 
 

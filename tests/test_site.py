@@ -10,6 +10,7 @@ sys.path.insert(0, ROOT)
 @pytest.fixture()
 def site(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WP_RELAY_URL", "")
     import importlib
     from app import config, db
     importlib.reload(config)
