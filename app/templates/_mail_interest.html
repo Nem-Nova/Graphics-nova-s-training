@@ -1,0 +1,16 @@
+{% if not mi_page %}<h3 id="mail-title" tabindex="-1">Mailed copies are coming soon</h3>{% endif %}
+<p>We're getting ready to print tactile graphics on swell paper and a braille embosser and mail them to you, so you won't need any equipment of your own.</p>
+<p>The more people ask for it, the sooner we launch. Tell us what you need and we'll email you when it's ready.</p>
+<form method="post" action="/mail-interest" novalidate>
+  <div class="field">
+    <label for="mi-message">What would you use mailed tactile graphics for?</label>
+    <p class="hint" id="mi-message-hint">For example: "weekly math worksheets for my 7th grader" or "about 30 science diagrams a month for my caseload".</p>
+    <textarea id="mi-message" name="message" rows="4" aria-describedby="mi-message-hint">{{ mi_message or '' }}</textarea>
+  </div>
+  <div class="field">
+    <label for="mi-email">Your email (optional, so we can tell you when it launches)</label>
+    <input type="email" id="mi-email" name="email" autocomplete="email" value="{{ mi_email or '' }}">
+  </div>
+  <button type="submit" class="btn btn-blue">Send to Nova's Training</button>
+</form>
+<p>Need something today? <a href="#order-title" data-choose-digital>Get a digital download instead</a>, or email <a href="mailto:info@novastraining.com">info@novastraining.com</a>.</p>

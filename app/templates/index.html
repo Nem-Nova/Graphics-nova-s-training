@@ -1,70 +1,219 @@
 {% extends "base.html" %}
 {% set err = dict(errors) %}
-{% block title %}Order tactile graphics{% endblock %}
+{% block title %}Braille Tactile Graphics Service{% endblock %}
+{% block body_class %}landing{% endblock %}
+{% block seo %}
+<meta name="description" content="Turn worksheets, diagrams, charts and photos into tactile graphics with UEB or Nemeth braille labels for swell paper or embossers. Free proof. From $6.">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+<link rel="canonical" href="{{ config.PUBLIC_URL }}/">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nova's Training">
+<meta property="og:title" content="Braille Tactile Graphics Service | Nova's Training">
+<meta property="og:description" content="Turn any worksheet, diagram or chart into a tactile graphic with UEB or Nemeth braille labels. Free proof, then $6 for the first page.">
+<meta property="og:url" content="{{ config.PUBLIC_URL }}/">
+<meta property="og:image" content="{{ config.PUBLIC_URL }}/static/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A tactile graphic of two right triangles with braille labels, made from a geometry worksheet.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@novastraining">
+<script type="application/ld+json">
+{{ schema|tojson }}
+</script>
+{% endblock %}
 {% block main %}
-<h1>Tactile graphics from any picture or worksheet</h1>
-<p>Upload a worksheet, diagram, chart, map or photo. We turn it into a tactile graphic with braille labels, ready to print on swell paper or a graphics embosser. You see a proof before you pay.</p>
-<h2>Pricing</h2>
-<ul>
-  <li>First page: {{ dollars(config.FIRST_PAGE_CENTS) }}</li>
-  <li>Each additional page in the same order: {{ dollars(config.EXTRA_PAGE_CENTS) }}</li>
-  <li>Using us often? <a href="/packs">Page packs</a> lower the price per page.</li>
-</ul>
-<p>You only pay for pages we can convert. If a picture can't be made into a clear tactile graphic, you won't be charged.</p>
 
-{% include "_errors.html" %}
-<form method="post" action="/order" enctype="multipart/form-data" novalidate>
-  <h2>Your order</h2>
-  <div class="field{{ ' has-error' if 'files' in err }}">
-    <label for="files">Pictures or PDF to convert</label>
-    <p class="hint" id="files-hint">JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page.</p>
-    {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
-    <input type="file" id="files" name="files" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.tif,.tiff,.bmp"
-      aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow">A Nova's Training service</p>
+      <h1 id="hero-title">Tactile graphics from your worksheets, ready in minutes</h1>
+      <p class="lead">Upload a worksheet, diagram, chart or photo. Get back a clean tactile graphic with braille labels in UEB or Nemeth, ready for swell paper or a graphics embosser.</p>
+      <p class="cta-row"><a class="btn btn-white" href="#order">Start my order</a> <a class="btn btn-outline" href="#how">See how it works</a></p>
+      <ul class="hero-points">
+        <li>Free proof before you pay</li>
+        <li>{{ dollars(config.FIRST_PAGE_CENTS) }} first page, {{ dollars(config.EXTRA_PAGE_CENTS) }} each page after</li>
+        <li>No charge for pages we can't convert</li>
+      </ul>
+    </div>
+    <figure class="sample">
+      <img src="/static/sample-tactile.png" width="720" height="745" alt="Sample output: two right triangles drawn with thick raised lines, each side labeled in braille with a short leader line, and right-angle marks in the corners. Problem numbers and instructions are in braille above each figure.">
+      <figcaption>Real output from a scanned geometry worksheet.</figcaption>
+    </figure>
   </div>
+</section>
 
-  <div class="field">
-    <label for="purpose">What does the reader need to learn from it? (optional)</label>
-    <p class="hint" id="purpose-hint">This helps us decide what to keep and what to leave out, especially for busy pictures. For example: "the parts of a plant cell" or "find the missing angle".</p>
-    <textarea id="purpose" name="purpose" rows="3" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
+<section class="band light" aria-labelledby="who-title">
+  <div class="wrap">
+    <h2 id="who-title">Stop spending your evenings making tactile graphics by hand</h2>
+    <p class="section-lead">Making one good tactile graphic can take an hour or more of tracing, labeling and checking braille spacing. We do that work for you, so you can spend your time teaching.</p>
+    <ul class="cards">
+      <li class="card"><h3>Teachers of students with visual impairments</h3><p>Turn tomorrow's math and science worksheets into tactile graphics the night before, not the week before.</p></li>
+      <li class="card"><h3>Classroom teachers and paraeducators</h3><p>Give your blind student the same diagram the rest of the class has, without waiting on the braille center.</p></li>
+      <li class="card"><h3>Parents and families</h3><p>Help with homework by making the graph or map your child needs, from a phone photo.</p></li>
+      <li class="card"><h3>Transcribers and agencies</h3><p>Get a solid first draft of graphics with braille labels placed and spaced, ready for you to finish.</p></li>
+    </ul>
   </div>
+</section>
 
-  <fieldset class="field{{ ' has-error' if 'code' in err }}" id="code">
-    <legend>Braille code for words</legend>
-    {% if 'code' in err %}<p class="error">{{ err['code'] }}</p>{% endif %}
-    {% for k, v in TEXT_NAMES.items() %}
-    <div class="choice"><input type="radio" id="code-{{ k }}" name="code" value="{{ k }}"{{ ' checked' if (form.code or 'ueb2') == k }}>
-      <label for="code-{{ k }}">{{ v }}</label></div>
+<section class="band" aria-labelledby="how-title" id="how">
+  <div class="wrap">
+    <h2 id="how-title">How it works</h2>
+    <ol class="steps">
+      <li><h3>Upload your page</h3><p>Send a photo, scan or PDF. Tell us what the reader needs to learn from it, if you like.</p></li>
+      <li><h3>We build the tactile graphic</h3><p>Our system redraws the picture with thick, clear lines, removes clutter and adds braille labels in the code you chose.</p></li>
+      <li><h3>Check your free proof</h3><p>See every page before you pay. Ask for changes in plain words, up to {{ config.MAX_REVISIONS }} times at no cost.</p></li>
+      <li><h3>Pay and print</h3><p>Pay with PayPal or a page pack, then download a print-ready PDF for swell paper or your embosser.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band light" aria-labelledby="get-title">
+  <div class="wrap two-col">
+    <div>
+      <h2 id="get-title">What you get</h2>
+      <ul class="checks">
+        <li>Braille labels in UEB (contracted or uncontracted), with math in UEB or Nemeth</li>
+        <li>Library of Congress braille spacing, sized for swell paper and embossers</li>
+        <li>Labels placed clear of lines, with leader lines or a key when space is tight</li>
+        <li>Clutter removed so the important parts stand out by touch, following BANA tactile graphics principles</li>
+        <li>Right-angle marks, arrows and problem numbers kept in reading order</li>
+        <li>Large figures split across pages instead of shrunk until they can't be felt</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Works with</h2>
+      <ul class="checks">
+        <li>Math and geometry worksheets</li>
+        <li>Graphs, charts and number lines</li>
+        <li>Science diagrams and simple maps</li>
+        <li>Phone photos, scans, JPG, PNG, iPhone (HEIC) photos and PDFs</li>
+      </ul>
+      <p>Very busy pictures, like a full-color photo of a city street, may be simplified or declined. If we can't make a clear tactile graphic, you aren't charged.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="price-title" id="pricing">
+  <div class="wrap">
+    <h2 id="price-title">Simple pricing, no minimum</h2>
+    <p class="section-lead">One page is fine. You only pay for pages we can convert, and only after you approve the proof.</p>
+    <ul class="cards prices">
+      <li class="card price-card">
+        <h3>Pay as you go</h3>
+        <p class="price">{{ dollars(config.FIRST_PAGE_CENTS) }} <span>first page</span></p>
+        <p>{{ dollars(config.EXTRA_PAGE_CENTS) }} for each additional page in the same order.</p>
+        <a class="btn btn-blue" href="#order">Start an order</a>
+      </li>
+      {% for k, p in config.PACKS.items() %}
+      <li class="card price-card">
+        <h3>{{ p.name }}</h3>
+        <p class="price">{{ dollars(p.cents) }} <span>{{ dollars((p.cents / p.pages)|round|int) }} a page</span></p>
+        <p>Use the pages on any order. They never expire.</p>
+        <a class="btn btn-blue" href="/packs">Buy the {{ p.name }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+    <p>Paying by school purchase order? Email <a href="mailto:info@novastraining.com">info@novastraining.com</a> and we'll send an invoice.</p>
+  </div>
+</section>
+
+<section class="band light" aria-labelledby="order-title" id="order">
+  <div class="wrap narrow">
+    <h2 id="order-title">Start your order</h2>
+    <p>Your proof is free. You'll get a link by email so you can come back to it.</p>
+    {% include "_errors.html" %}
+    <form method="post" action="/order" enctype="multipart/form-data" novalidate class="panel" id="order-form">
+      <fieldset class="field" id="delivery">
+        <legend>How do you want your tactile graphics?</legend>
+        <div class="choice big"><input type="radio" id="delivery-digital" name="delivery" value="digital"{{ ' checked' if (form.delivery or 'digital') == 'digital' }} aria-describedby="delivery-digital-hint">
+          <label for="delivery-digital">Digital download <span class="tag">Available now</span></label></div>
+        <p class="hint indent" id="delivery-digital-hint">A print-ready PDF you print on swell paper or a graphics embosser.</p>
+        <div class="choice big"><input type="radio" id="delivery-mail" name="delivery" value="mail"{{ ' checked' if form.delivery == 'mail' }} aria-describedby="delivery-mail-hint">
+          <label for="delivery-mail">Mail me printed tactile copies <span class="tag soon">Coming soon</span></label></div>
+        <p class="hint indent" id="delivery-mail-hint">We print the tactile graphics and mail them to you. No equipment needed.</p>
+      </fieldset>
+
+      <div id="order-details">
+      <div class="field{{ ' has-error' if 'files' in err }}">
+        <label for="files">Pictures or PDF to convert</label>
+        <p class="hint" id="files-hint">JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page.</p>
+        {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
+        <input type="file" id="files" name="files" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.tif,.tiff,.bmp"
+          aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
+      </div>
+
+      <div class="field">
+        <label for="purpose">What does the reader need to learn from it? (optional)</label>
+        <p class="hint" id="purpose-hint">This helps us decide what to keep and what to leave out, especially for busy pictures. For example: "the parts of a plant cell" or "find the missing angle".</p>
+        <textarea id="purpose" name="purpose" rows="3" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
+      </div>
+
+      <fieldset class="field{{ ' has-error' if 'code' in err }}" id="code">
+        <legend>Braille code for words</legend>
+        {% if 'code' in err %}<p class="error">{{ err['code'] }}</p>{% endif %}
+        {% for k, v in TEXT_NAMES.items() %}
+        <div class="choice"><input type="radio" id="code-{{ k }}" name="code" value="{{ k }}"{{ ' checked' if (form.code or 'ueb2') == k }}>
+          <label for="code-{{ k }}">{{ v }}</label></div>
+        {% endfor %}
+      </fieldset>
+
+      <fieldset class="field{{ ' has-error' if 'math_code' in err }}" id="math_code" aria-describedby="math-hint">
+        <legend>Braille code for math</legend>
+        <p class="hint" id="math-hint">Used for numbers, equations and measurements in labels and problems.</p>
+        {% for k, v in MATH_NAMES.items() %}
+        <div class="choice"><input type="radio" id="math-{{ k }}" name="math_code" value="{{ k }}"{{ ' checked' if (form.math_code or 'ueb') == k }}>
+          <label for="math-{{ k }}">{{ v }}</label></div>
+        {% endfor %}
+      </fieldset>
+
+      <div class="field{{ ' has-error' if 'email' in err }}">
+        <label for="email">Email address</label>
+        <p class="hint" id="email-hint">We send your proof and download link here.</p>
+        {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
+        <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}"
+          aria-describedby="email-hint{{ ' email-error' if 'email' in err }}"{{ ' aria-invalid="true"'|safe if 'email' in err }}>
+      </div>
+      <div class="field">
+        <label for="name">Your name (optional)</label>
+        <input type="text" id="name" name="name" autocomplete="name" value="{{ form.name or '' }}">
+      </div>
+
+      <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
+        {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
+        <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
+          <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability.</label></div>
+      </div>
+
+      <button type="submit" class="btn btn-blue btn-lg">Get my free proof</button>
+      </div>
+    </form>
+
+    <div id="mail-panel" class="panel soon-panel" hidden>
+      {% include "_mail_interest.html" %}
+    </div>
+    <p id="delivery-live" class="vh" aria-live="polite"></p>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="faq-title" id="faq">
+  <div class="wrap narrow">
+    <h2 id="faq-title">Questions and answers</h2>
+    {% for q, a in faqs %}
+    <div class="faq">
+      <h3>{{ q }}</h3>
+      <p>{{ a }}</p>
+    </div>
     {% endfor %}
-  </fieldset>
-
-  <fieldset class="field{{ ' has-error' if 'math_code' in err }}" id="math_code" aria-describedby="math-hint">
-    <legend>Braille code for math</legend>
-    <p class="hint" id="math-hint">Used for numbers, equations and measurements in labels and problems.</p>
-    {% for k, v in MATH_NAMES.items() %}
-    <div class="choice"><input type="radio" id="math-{{ k }}" name="math_code" value="{{ k }}"{{ ' checked' if (form.math_code or 'ueb') == k }}>
-      <label for="math-{{ k }}">{{ v }}</label></div>
-    {% endfor %}
-  </fieldset>
-
-  <div class="field{{ ' has-error' if 'email' in err }}">
-    <label for="email">Email address</label>
-    <p class="hint" id="email-hint">We send your proof and download link here.</p>
-    {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
-    <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}"
-      aria-describedby="email-hint{{ ' email-error' if 'email' in err }}"{{ ' aria-invalid="true"'|safe if 'email' in err }}>
   </div>
-  <div class="field">
-    <label for="name">Your name (optional)</label>
-    <input type="text" id="name" name="name" autocomplete="name" value="{{ form.name or '' }}">
-  </div>
+</section>
 
-  <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
-    {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
-    <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
-      <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability.</label></div>
+<section class="hero closing" aria-labelledby="close-title">
+  <div class="wrap">
+    <h2 id="close-title">Your next tactile graphic is a photo away</h2>
+    <p class="lead">Upload a page now and see your free proof in a few minutes.</p>
+    <p class="cta-row"><a class="btn btn-white" href="#order">Start my order</a> <a class="btn btn-outline" href="https://novastraining.com/contact-us/">Ask a question</a></p>
   </div>
-
-  <button type="submit">Convert my pages</button>
-</form>
+</section>
 {% endblock %}

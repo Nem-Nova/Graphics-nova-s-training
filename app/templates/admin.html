@@ -5,6 +5,17 @@
 {% if msg %}<div class="notice" role="status">{% if msg.startswith('pack_created:') %}Pack created: {{ msg.split(':',1)[1] }}{% elif msg == 'pack_invalid' %}Check the email and page count.{% elif msg == 'retried' %}Order sent back for conversion.{% endif %}</div>{% endif %}
 <p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
 
+<h2>Demand for mailed copies</h2>
+<p>Times someone chose "Mail me printed tactile copies": {{ interest.get('mail_selected', 0) }}. Messages sent: {{ interest.get('mail_feedback', 0) }}.</p>
+{% if feedback %}
+<table>
+<caption>Mailed-copy requests, newest first</caption>
+<thead><tr><th scope="col">Date</th><th scope="col">Email</th><th scope="col">Message</th></tr></thead>
+<tbody>
+{% for f in feedback %}<tr><td>{{ f.created|datefmt }}</td><td>{{ f.email or 'not given' }}</td><td>{{ f.message or '' }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+
 <h2>Orders</h2>
 <table>
 <caption>Most recent orders first</caption>

@@ -2,7 +2,7 @@
 from __future__ import annotations
 import hmac, io, json, os, re, secrets, time, logging
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Depends
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -25,7 +25,10 @@ async def lifespan(_app):
 app = FastAPI(title="Nova's Training Tactile Graphics", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
-tpl.env.globals.update(dollars=dollars, config=config, TEXT_NAMES=TEXT_NAMES, MATH_NAMES=MATH_NAMES)
+tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config, TEXT_NAMES=TEXT_NAMES, MATH_NAMES=MATH_NAMES)
+from datetime import datetime
+from zoneinfo import ZoneInfo
+tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
 security = HTTPBasic()
 
 ALLOWED = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf"}
@@ -65,9 +68,124 @@ def admin(creds: HTTPBasicCredentials = Depends(security)):
 
 
 # ------------------------------------------------------------------ ordering
+FAQS = [
+    ("What is a tactile graphic?",
+     "A tactile graphic is a picture made to be read by touch. Lines, shapes and braille labels are raised so a "
+     "blind or low-vision reader can explore a diagram, graph or map with their fingers."),
+    ("What do I need to print it?",
+     "Your download is a print-ready PDF. Print it on swell paper (also called capsule or microcapsule paper) and run "
+     "it through a fuser such as a PIAF or Swell Form machine. Graphics embossers that print from a normal printer "
+     "driver, such as ViewPlus models, can also use it. Don't have equipment? Mailed copies are coming soon."),
+    ("Which braille codes can I choose?",
+     "Words can be in Unified English Braille (UEB), contracted or uncontracted. Math can be in UEB or in Nemeth Code, "
+     "with Nemeth placed inside UEB text the standard way."),
+    ("How accurate is it?",
+     "Lines are measured from your picture, right angles are kept square, and braille is spaced to Library of Congress "
+     "dimensions with labels kept clear of lines. You always see a proof first and can ask for changes up to "
+     f"{config.MAX_REVISIONS} times before you pay."),
+    ("What if my picture is too busy?",
+     "We simplify it to what the reader needs, following BANA tactile graphics principles. Tell us the purpose when "
+     "you upload and we'll keep the right parts. If a picture can't become a clear tactile graphic, you aren't charged."),
+    ("How long does it take?",
+     "Most pages are ready to proof in one to three minutes. You'll get a link by email so you can come back later."),
+    ("What happens to my files?",
+     "We use your uploads only to make your tactile graphic. We don't sell them or use them for marketing."),
+    ("Can my school pay by purchase order?",
+     "Yes. Email info@novastraining.com and we'll send an invoice. Page packs work well for a whole caseload."),
+    ("Can you mail printed copies?",
+     "Not yet, but it's coming. Choose \"Mail me printed tactile copies\" in the order form to tell us you need it."),
+]
+
+
+def schema_ld():
+    org = {"@type": "Organization", "@id": "https://novastraining.com/#organization", "name": "Nova's Training",
+           "url": "https://novastraining.com/", "logo": "https://novastraining.com/wp-content/uploads/2025/10/novatr.png",
+           "email": "info@novastraining.com", "telephone": "+1-980-316-7008",
+           "sameAs": ["https://www.facebook.com/share/1DBVrbbNUp/", "https://www.instagram.com/novastraining",
+                      "https://x.com/novastraining"]}
+    offers = [{"@type": "Offer", "name": "First page", "price": f"{config.FIRST_PAGE_CENTS/100:.2f}", "priceCurrency": "USD"},
+              {"@type": "Offer", "name": "Each additional page", "price": f"{config.EXTRA_PAGE_CENTS/100:.2f}", "priceCurrency": "USD"}]
+    offers += [{"@type": "Offer", "name": p["name"], "price": f"{p['cents']/100:.2f}", "priceCurrency": "USD"}
+               for p in config.PACKS.values()]
+    return {"@context": "https://schema.org", "@graph": [
+        org,
+        {"@type": "Service", "@id": f"{config.PUBLIC_URL}/#service", "name": "Tactile graphics service",
+         "serviceType": "Tactile graphics and braille conversion",
+         "description": "Upload a worksheet, diagram, chart or photo and get a tactile graphic with UEB or Nemeth "
+                        "braille labels, ready for swell paper or a graphics embosser.",
+         "provider": {"@id": "https://novastraining.com/#organization"}, "areaServed": "US",
+         "url": f"{config.PUBLIC_URL}/", "image": f"{config.PUBLIC_URL}/static/og-image.png",
+         "audience": {"@type": "Audience", "audienceType": "Teachers of students with visual impairments, parents, "
+                      "braille transcribers"},
+         "offers": offers},
+        {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q,
+                                             "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in FAQS]},
+    ]}
+
+
+def index_page(request, status=200, **ctx):
+    ctx.setdefault("errors", []); ctx.setdefault("form", {})
+    return page(request, "index.html", status=status, faqs=FAQS, schema=schema_ld(), **ctx)
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return page(request, "index.html", errors=[], form={})
+    return index_page(request)
+
+
+def log_interest(kind, email="", message="", source=""):
+    db.run("INSERT INTO interest(kind, created, email, message, source) VALUES(?,?,?,?,?)",
+           kind, time.time(), email[:200], message[:4000], source[:40])
+
+
+_beacon_seen: dict[str, float] = {}
+
+
+@app.post("/interest/mail", status_code=204)
+def interest_beacon(request: Request):
+    """Counts each time someone picks 'mail me printed copies' (one per visitor per 10 minutes)."""
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
+    now = time.time()
+    if now - _beacon_seen.get(ip, 0) > 600:
+        _beacon_seen[ip] = now
+        log_interest("mail_selected", source="form")
+    if len(_beacon_seen) > 5000:
+        _beacon_seen.clear()
+
+
+@app.get("/mailed-copies", response_class=HTMLResponse)
+def mailed_page(request: Request, thanks: int = 0):
+    return page(request, "mailed.html", thanks=thanks)
+
+
+@app.post("/mail-interest")
+def mail_interest(request: Request, message: str = Form(""), email: str = Form("")):
+    message, email = message.strip(), email.strip()
+    if not message and not email:
+        return page(request, "mailed.html", status=400, error="Type a short message or your email address so we know what you need.",
+                    mi_message=message, mi_email=email)
+    if email and not EMAIL_RE.match(email):
+        return page(request, "mailed.html", status=400, error="That email address doesn't look right. Check it, or leave it blank.",
+                    mi_message=message, mi_email=email)
+    log_interest("mail_feedback", email=email, message=message, source="form")
+    mailer.send(config.INFO_EMAIL, "Request: mailed tactile graphics",
+                f"Someone asked for mailed tactile copies on {config.PUBLIC_URL}.\n\n"
+                f"Email: {email or '(not given)'}\n\nMessage:\n{message or '(no message)'}\n", reply_to=email)
+    return RedirectResponse("/mailed-copies?thanks=1", status_code=303)
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots():
+    return (f"User-agent: *\nAllow: /\nDisallow: /o/\nDisallow: /admin\nDisallow: /packs/\n"
+            f"Sitemap: {config.PUBLIC_URL}/sitemap.xml\n")
+
+
+@app.get("/sitemap.xml")
+def sitemap():
+    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/packs"]
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
+    return Response(body, media_type="application/xml")
 
 
 def _save_upload_pages(files: list[UploadFile], d: str) -> int:
@@ -117,8 +235,12 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
 @app.post("/order")
 async def create_order(request: Request, files: list[UploadFile] = File(default=[]),
                        email: str = Form(""), name: str = Form(""), purpose: str = Form(""),
-                       code: str = Form("ueb2"), math_code: str = Form("ueb"), rights: str = Form("")):
-    form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code}
+                       code: str = Form("ueb2"), math_code: str = Form("ueb"), rights: str = Form(""),
+                       delivery: str = Form("digital")):
+    form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery}
+    if delivery == "mail":
+        log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit")
+        return page(request, "mailed.html", mi_email=email.strip(), mi_message=purpose.strip())
     errors = []
     if not EMAIL_RE.match(email.strip()):
         errors.append(("email", "Enter your email address so we can send your proof link."))
@@ -142,7 +264,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
             errors.append(("files", str(e)))
             import shutil; shutil.rmtree(d, ignore_errors=True)
     if errors:
-        return page(request, "index.html", status=400, errors=errors, form=form)
+        return index_page(request, status=400, errors=errors, form=form)
     token = secrets.token_urlsafe(18)
     now = time.time()
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)
@@ -355,7 +477,10 @@ def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
     orders = db.all_("SELECT * FROM orders ORDER BY created DESC LIMIT 200")
     packs = db.all_("SELECT * FROM packs WHERE status='active' ORDER BY created DESC LIMIT 200")
     paid = db.one("SELECT COALESCE(SUM(amount_cents),0) AS c FROM payments WHERE status='captured'")["c"]
+    interest = {r["kind"]: r["n"] for r in db.all_("SELECT kind, COUNT(*) AS n FROM interest GROUP BY kind")}
+    feedback = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 100")
     return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg,
+                interest=interest, feedback=feedback,
                 status_text=STATUS_TEXT)
 
 

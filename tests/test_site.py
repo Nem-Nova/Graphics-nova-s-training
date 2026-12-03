@@ -247,3 +247,40 @@ def test_test_mode_only_for_configured_email(site):
     assert client.get(f"/o/{oid2}/download?t={t2}").status_code == 402
     assert client.get(f"/o/{oid2}/scene/1.json?t={t2}").status_code == 404
     config.TEST_EMAIL = ""
+
+
+def test_landing_seo(site):
+    client, *_ = site
+    html = client.get("/").text
+    assert '<link rel="canonical" href="https://graphics.test/">' in html
+    assert 'name="description"' in html and 'property="og:image"' in html
+    assert "index, follow" in html
+    ld = json.loads(re.search(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', html, re.S).group(1))
+    kinds = {g["@type"] for g in ld["@graph"]}
+    assert {"Organization", "Service", "FAQPage"} <= kinds
+    assert len(re.findall(r"<h1[ >]", html)) == 1
+    assert "novastraining.com/about-us/" in html and "info@novastraining.com" in html
+    assert "Disallow: /o/" in client.get("/robots.txt").text
+    assert "<loc>https://graphics.test/</loc>" in client.get("/sitemap.xml").text
+    assert "noindex" in client.get("/packs").text
+
+
+def test_mailed_copies_interest(site):
+    client, jobs, calls, db = site
+    assert client.post("/interest/mail").status_code == 204
+    assert client.post("/interest/mail").status_code == 204          # same visitor: counted once
+    # choosing mail and submitting the order form (no JavaScript) shows the coming-soon page and logs it
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
+    data = {"email": "mom@example.com", "delivery": "mail", "purpose": "math homework"}
+    r = client.post("/order", data=data, follow_redirects=False)
+    assert r.status_code == 200 and "coming soon" in r.text and 'value="mom@example.com"' in r.text
+    r = client.post("/mail-interest", data={"message": "", "email": ""}, follow_redirects=False)
+    assert r.status_code == 400 and 'role="alert"' in r.text
+    r = client.post("/mail-interest", data={"message": "Weekly science diagrams", "email": "tvi@school.org"},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/mailed-copies?thanks=1"
+    assert "Thank you" in client.get("/mailed-copies?thanks=1").text
+    html = client.get("/admin", auth=("nem", "testpass")).text
+    assert "Messages sent: 1" in html and "Weekly science diagrams" in html
+    assert "printed tactile copies\": 2" in html.replace("&#34;", '"').replace("&quot;", '"')
+    assert len(db.all_("SELECT * FROM orders WHERE email='mom@example.com'")) == 0

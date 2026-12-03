@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Mailed tactile copies: coming soon{% endblock %}
+{% block main %}
+{% if thanks %}
+<h1>Thank you</h1>
+<div class="notice" role="status"><p>Your message was sent to Nova's Training. Requests like yours help us decide how soon to launch mailed tactile copies.</p></div>
+<p><a class="btn btn-blue" href="/#order">Get a digital download now</a> <a class="btn btn-ghost" href="/">Back to tactile graphics</a></p>
+{% else %}
+<h1>Mailed tactile copies are coming soon</h1>
+{% if error %}<div class="notice bad" role="alert"><p>{{ error }}</p></div>{% endif %}
+<div class="panel soon-panel">
+{% set mi_page = True %}{% include "_mail_interest.html" %}
+</div>
+{% endif %}
+{% endblock %}

@@ -6,11 +6,13 @@ from app import config
 log = logging.getLogger("mailer")
 
 
-def send(to: str, subject: str, body: str) -> bool:
+def send(to: str, subject: str, body: str, reply_to: str = "") -> bool:
     if not (config.SMTP_HOST and to):
         return False
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = config.MAIL_FROM, to, subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg.set_content(body)
     try:
         with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as s:
