@@ -371,7 +371,36 @@ class Layout:
         p.bounds = None
         return fig_h + 2*pad
 
+    def _content_bottom(self, p):
+        ys = [y for pts, *_ in p.strokes for _, y in pts] + [y for _, y in p.dots]
+        return max(ys) if ys else p.top
+
+    def _move_long_keys(self):
+        """A key that doesn't fit under its page's content goes on its own page(s) right after it."""
+        out = []
+        for p in self.pages:
+            out.append(p)
+            if not p.key:
+                continue
+            need = LINE_PITCH * len(p.key)
+            if self._content_bottom(p) + 4 + need <= PAGE_H - MARGIN:
+                continue
+            entries, p.key = list(p.key), []
+            if self._content_bottom(p) + 4 <= PAGE_H - MARGIN - LINE_PITCH:
+                p.place_lines(self.cells([{"text": "key on next page"}]), MARGIN, PAGE_H - MARGIN - LINE_PITCH)
+            k = None
+            for letter, cells in entries:
+                if k is None or k.y + LINE_PITCH > PAGE_H - MARGIN:
+                    k = Page(None, tr=self.tr)
+                    k.y = k.place_lines(self.cells([{"text": f"Key: {self.title}" if self.title else "Key"}]),
+                                        MARGIN, MARGIN) + LINE_PITCH * 0.4
+                    out.append(k)
+                k.place_cells(self.tr(letter) + [0] + list(cells), MARGIN, k.y)
+                k.y += LINE_PITCH
+        self.pages = out
+
     def render(self, pdf_path):
+        self._move_long_keys()
         c = canvas.Canvas(pdf_path, pagesize=(PAGE_W*mm, PAGE_H*mm))
         for p in self.pages:
             p.draw(c)
