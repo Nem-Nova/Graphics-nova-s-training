@@ -332,3 +332,22 @@ def test_scene_with_stringified_parts():
     sc = validate_scene({"status": "ok", "title": "T", "description": "d", "items": _j.dumps(items)}, 200, 200)
     assert [i["type"] for i in sc["items"]] == ["text", "figure"]
     assert sc["items"][1]["labels"][0]["segments"] == [{"text": "x"}]
+
+
+def test_one_bad_page_does_not_fail_order(site, monkeypatch):
+    client, jobs, calls, db = site
+    real = jobs.AI_READ
+    n = {"c": 0}
+
+    def flaky(path, **kw):
+        n["c"] += 1
+        if "ai-2" in path:
+            raise RuntimeError("boom")
+        return real(path, **kw)
+    monkeypatch.setattr(jobs, "AI_READ", flaky)
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg"), os.path.join(FIX, "pythag_scan.jpg")])
+    oid = ids(r)[0]
+    jobs.process(oid)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "proof" and o["workable_pages"] == 1 and o["price_cents"] == 600
+    assert "technical problem" in o["notes"] and "boom" in o["error"]

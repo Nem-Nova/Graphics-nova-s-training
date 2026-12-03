@@ -54,6 +54,7 @@ def process(oid: str):
     d = order_dir(oid)
     pages = sorted(f for f in os.listdir(d) if f.startswith("src-") and f.endswith(".png"))
     scenes, pdfs, notes, reports = [], [], [], []
+    page_errors = []
     workable = 0
     for i, src in enumerate(pages, 1):
         prepared = os.path.join(d, f"ai-{i}.png")
@@ -61,8 +62,18 @@ def process(oid: str):
             prepare_image(os.path.join(d, src), prepared)
         scene_path = os.path.join(d, f"scene-{i}.json")
         previous = json.load(open(scene_path)) if (revising and os.path.exists(scene_path)) else None
-        scene = AI_READ(prepared, purpose=o["purpose"] or "",
-                        feedback=(o["feedback"] or "") if revising else "", previous=previous)
+        scene = None
+        for attempt in range(2):                   # one bad page shouldn't sink the whole order
+            try:
+                scene = AI_READ(prepared, purpose=o["purpose"] or "",
+                                feedback=(o["feedback"] or "") if revising else "", previous=previous)
+                break
+            except Exception:
+                log.warning("page %s of %s failed (attempt %s):\n%s", i, oid, attempt + 1, traceback.format_exc())
+                page_errors.append(f"page {i}: {traceback.format_exc()[-600:]}")
+        if scene is None:
+            notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
+            continue
         u = scene.pop("_usage", None) or {}
         if u:
             db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+? WHERE id=?",
@@ -73,16 +84,26 @@ def process(oid: str):
             notes.append(f"Page {i}: {scene.get('status_reason') or 'could not be made tactile.'}")
             continue
         workable += 1
-        refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
-        pdf = os.path.join(d, f"out-{i}.pdf")
-        res = build_pdf(refined, pdf, o["code"], o["math_code"])
+        try:
+            refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
+            pdf = os.path.join(d, f"out-{i}.pdf")
+            res = build_pdf(refined, pdf, o["code"], o["math_code"])
+        except Exception:
+            workable -= 1
+            page_errors.append(f"page {i} layout: {traceback.format_exc()[-600:]}")
+            notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
+            continue
         reports.append({"page": i, **rep, **{k: res[k] for k in ("pages", "min_clearance_mm")}})
         notes += [f"Page {i}: {n}" for n in res["notes"]]
         if scene["status"] == "simplified" and scene.get("status_reason"):
             notes.append(f"Page {i} was simplified: {scene['status_reason']}")
         pdfs.append(pdf)
 
-    description = "\n\n".join(s.get("description", "") for s in scenes if s.get("description"))
+    if page_errors and not pdfs and not any(sc.get("status") == "not_workable" for sc in scenes):
+        raise RuntimeError("every page failed:\n" + "\n".join(page_errors))
+    if page_errors:
+        db.update_order(oid, error="\n".join(page_errors)[-4000:])
+    description = "\n\n".join(sc.get("description", "") for sc in scenes if sc.get("description"))
     if not pdfs:
         db.update_order(oid, status="not_workable", description=description,
                         status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
@@ -101,7 +122,8 @@ def process(oid: str):
     n_tactile = len(previews(final, prev))
     db.update_order(oid, status="proof", description=description, notes=json.dumps(notes),
                     report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
-                    tactile_pages=n_tactile, price_cents=order_price_cents(workable), error=None)
+                    tactile_pages=n_tactile, price_cents=order_price_cents(workable),
+                    error=("\n".join(page_errors)[-4000:] or None))
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     mailer.send(o["email"], "Your tactile graphics proof is ready",
                 emails.proof_ready(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}", o))

@@ -38,6 +38,7 @@ SCENE_TOOL = {
                     "type": {"type": "string", "enum": ["text", "figure"]},
                     "segments": SEGMENTS,
                     "number": {"type": "string", "description": "Problem/figure number exactly as printed, e.g. '3)'."},
+                    "kind": {"type": "string", "enum": ["diagram", "artwork"], "description": "artwork = a child's or hand-made drawing or painting."},
                     "shapes": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
                         "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse"]},
                         "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip."},
@@ -66,7 +67,15 @@ Principles:
 - Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose. If it cannot be made understandable by touch, set status "not_workable" and explain why in status_reason.
 - If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
 - Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
-- Coordinates are pixels in the image as given (origin top-left)."""
+- Coordinates are pixels in the image as given (origin top-left).
+- Never draw the edge of the paper, the table or background behind it, tape, shadows, or a frame the artist didn't draw.
+- Coordinate grids: draw the frame and both axes as "main"; draw gridlines as "detail", and leave them out if the grid is denser than 1 line per 15 mm at full page width. Put axis number labels OUTSIDE the grid, along the bottom and left edges (every second number if crowded), never between gridlines. Label plotted points next to the point.
+
+Children's drawings and other hand-made artwork (figure kind "artwork"):
+- The goal is for a blind child or parent to feel the drawing as the artist made it. Keep the artist's own shapes and their positions; trace the main outlines faithfully (wobbly lines are fine), don't redraw them as clip art or tidy them up.
+- Keep every recognisable thing (people, sun, house, car, flowers, pets) as an outline. Skip coloring/scribble fill and tiny strokes; outline large colored areas instead.
+- Label each recognisable thing with one or two plain words ("sun", "house", "mom", "dog"), anchored on it. Include any words the child wrote.
+- Use status "ok" unless something meaningful had to be dropped. Title like "Drawing: our house and apple tree". In description, describe the picture warmly and simply, as you would to the child."""
 
 
 def prepare_image(path_in: str, path_out: str) -> tuple[int, int]:
@@ -183,6 +192,7 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
                     labels.append(lb)
             ras = [r for r in (it.get("right_angles") or []) if isinstance(r, dict) and inside(r.get("corner"))]
             items.append({"type": "figure", "number": it.get("number"), "shapes": shapes,
+                          "kind": it.get("kind") if it.get("kind") in ("diagram", "artwork") else "diagram",
                           "labels": labels, "right_angles": ras})
     return {"status": scene.get("status", "ok"), "status_reason": scene.get("status_reason", ""),
             "title": str(scene.get("title", ""))[:120], "description": str(scene.get("description", "")), "items": items}

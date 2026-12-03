@@ -186,8 +186,11 @@ def figure_bbox(fig):
 
 
 def target_long_side(fig):
+    """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels."""
+    if fig.get("_solo") or fig.get("kind") == "artwork":
+        return 186.0
     n = len(fig.get("labels", [])) * 8 + len(fig["shapes"]) * 3
-    return float(np.clip(45 + n, 70, 186))
+    return float(np.clip(60 + n, 90, 186))
 
 
 class Layout:
@@ -377,7 +380,16 @@ class Layout:
 
 def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     lay = Layout(scene.get("title", ""), code, math_code)
-    for it in scene["items"]:
+    norm = lambda s: " ".join(str(s).lower().split()).strip(" .:")
+    title = norm(scene.get("title", ""))
+    items = list(scene["items"])
+    if items and items[0]["type"] == "text" and title and \
+            norm("".join(x.get("text", "") for x in items[0]["segments"])) == title:
+        items = items[1:]                        # the title already heads every page
+    figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
+    if len(figs) == 1:
+        figs[0]["_solo"] = True
+    for it in items:
         if it["type"] == "text":
             lay.add_text(it["segments"])
         elif it["type"] == "figure" and it.get("shapes"):
