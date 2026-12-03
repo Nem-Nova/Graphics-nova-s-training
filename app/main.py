@@ -7,7 +7,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, jobs, mailer, paypal
+from app import config, db, emails, jobs, mailer, paypal
 from app.braille import TEXT_NAMES, MATH_NAMES
 from app.pricing import order_price_cents, dollars
 
@@ -202,7 +202,7 @@ def _relay_auth(request: Request):
 @app.get("/relay/outbox")
 def relay_outbox(request: Request):
     _relay_auth(request)
-    rows = db.all_("SELECT id, subject, body, reply_to FROM outbox WHERE sent IS NULL ORDER BY id LIMIT 20")
+    rows = db.all_("SELECT id, to_addr AS \"to\", subject, body, reply_to FROM outbox WHERE sent IS NULL ORDER BY id LIMIT 20")
     return {"messages": rows}
 
 
@@ -333,7 +333,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
            "queued", code, math_code, purpose.strip()[:1500], n)
     jobs.enqueue(oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={token}"
-    mailer.send(email.strip(), "Your tactile graphics order", f"We're converting your pages now. Your order page:\n{link}\n\nNova's Training")
+    mailer.send(email.strip(), "We're making your tactile graphics", emails.order_received(link))
     return RedirectResponse(f"/o/{oid}?t={token}&new=1", status_code=303)
 
 
@@ -461,7 +461,7 @@ def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
 def _paid_mail(oid):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"
-    mailer.send(o["email"], "Your tactile graphic is ready to download", f"Download it here:\n{link}\n\nNova's Training")
+    mailer.send(o["email"], "Your tactile graphics are ready to download", emails.paid(link, o))
     mailer.send(config.NOTIFY_EMAIL, f"Paid tactile order {oid}",
                 f"{o['email']} paid for order {oid} ({o['workable_pages']} page(s)) via {o['paid_via']}.")
 
@@ -518,9 +518,7 @@ def pack_return(request: Request, code: str = "", token: str = ""):
         if not _capture_checked(token, "pack", code):
             return RedirectResponse("/packs?msg=payment_failed", status_code=303)
         db.run("UPDATE packs SET status='active' WHERE code=?", code)
-        mailer.send(p["email"], "Your Nova's Training page pack code",
-                    f"Your pack code is {code}. It's good for {p['pages_total']} pages.\n"
-                    f"Enter it on any proof page to pay. Check your balance at {config.PUBLIC_URL}/packs/balance\n\nNova's Training")
+        mailer.send(p["email"], "Your Nova's Training page pack code", emails.pack(code, p["pages_total"]))
         mailer.send(config.NOTIFY_EMAIL, "Page pack sold", f"{p['email']} bought {p['pages_total']} pages ({code}).")
     p = db.one("SELECT * FROM packs WHERE code=?", code)
     return page(request, "pack_done.html", p=p)
@@ -556,6 +554,7 @@ def admin_pack(ok=Depends(admin), email: str = Form(""), pages: int = Form(0), n
     code = new_pack_code()
     db.run("INSERT INTO packs(code, email, pages_total, pages_left, created, source, status, note) VALUES(?,?,?,?,?,?,?,?)",
            code, email.strip(), pages, pages, time.time(), "admin", "active", note.strip()[:300])
+    mailer.send(email.strip(), "Your Nova's Training page pack code", emails.pack(code, pages))
     return RedirectResponse(f"/admin?msg=pack_created:{code}", status_code=303)
 
 

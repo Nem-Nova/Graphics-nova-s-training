@@ -35,6 +35,8 @@ def conn():
         cols = [r[1] for r in c.execute("PRAGMA table_info(interest)")]
         if "visitor" not in cols:
             c.execute("ALTER TABLE interest ADD COLUMN visitor TEXT")
+        if "to_addr" not in [r[1] for r in c.execute("PRAGMA table_info(outbox)")]:
+            c.execute("ALTER TABLE outbox ADD COLUMN to_addr TEXT")
         _local.c = c
     return c
 

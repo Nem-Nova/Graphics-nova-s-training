@@ -2,8 +2,9 @@
 /**
  * Nova Graphics mail relay (Code Snippets, "Run snippet everywhere").
  *
- * Every 5 minutes, picks up messages for info@novastraining.com that graphics.novastraining.com has
- * queued, and sends them with this site's normal WordPress mail (the same way contact forms arrive).
+ * Every 5 minutes, picks up emails that graphics.novastraining.com has queued (customer proof and
+ * download links, pack codes, and requests for info@novastraining.com) and sends them from
+ * info@novastraining.com with this site's normal WordPress mail (the same way contact forms arrive).
  * WordPress.com blocks requests coming from servers, so this site fetches instead of being called.
  *
  * On first run it makes a random key and registers it with the graphics server (one time only).
@@ -59,14 +60,18 @@ add_action( 'nova_relay_poll', function () {
 	$data = json_decode( wp_remote_retrieve_body( $r ), true );
 	$done = array();
 	foreach ( (array) ( $data['messages'] ?? array() ) as $m ) {
-		$headers = array( 'Content-Type: text/plain; charset=UTF-8' );
+		$to      = sanitize_email( (string) ( $m['to'] ?? '' ) );
+		$to      = ( $to && is_email( $to ) ) ? $to : 'info@novastraining.com';
+		$headers = array( 'Content-Type: text/plain; charset=UTF-8', "From: Nova's Training <info@novastraining.com>" );
 		$reply   = sanitize_email( (string) ( $m['reply_to'] ?? '' ) );
 		if ( $reply && is_email( $reply ) ) {
 			$headers[] = 'Reply-To: ' . $reply;
+		} elseif ( 'info@novastraining.com' !== $to ) {
+			$headers[] = 'Reply-To: info@novastraining.com';
 		}
 		$subject = mb_substr( sanitize_text_field( (string) ( $m['subject'] ?? '' ) ), 0, 200 );
 		$body    = mb_substr( wp_strip_all_tags( (string) ( $m['body'] ?? '' ) ), 0, 8000 );
-		if ( wp_mail( 'info@novastraining.com', $subject ? $subject : 'Message from Nova Graphics', $body, $headers ) ) {
+		if ( wp_mail( $to, $subject ? $subject : "Message from Nova's Training", $body, $headers ) ) {
 			$done[] = (int) $m['id'];
 		}
 	}

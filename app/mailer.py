@@ -1,12 +1,11 @@
 """E-mail.
 
-Messages to info@novastraining.com are queued in the outbox. A snippet on novastraining.com
+All email (to customers, to info@novastraining.com and owner alerts) is queued in the outbox. A snippet on novastraining.com
 (deploy/wp-notify-snippet.php) checks the outbox every few minutes and sends them with WordPress's
 own mail, the same system that delivers its contact forms. (WordPress.com blocks requests coming
-from servers, so WordPress pulls instead of us pushing.) SMTP is used for other addresses if configured.
+from servers, so WordPress pulls instead of us pushing.) Customer emails go the same way.
 """
-import hashlib, hmac, os, smtplib, logging, time
-from email.message import EmailMessage
+import hashlib, hmac, os, logging, time
 from app import config, db
 
 log = logging.getLogger("mailer")
@@ -76,27 +75,17 @@ def start_pairing():
     relay_window_open()      # starts the 3-day pairing window clock
 
 
+EMAIL_OK = __import__("re").compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+
+
 def send(to: str, subject: str, body: str, reply_to: str = "") -> bool:
-    if not to:
+    """Queue an email. WordPress picks it up within about 5 minutes and sends it from info@novastraining.com."""
+    to = (to or "").strip()
+    if not EMAIL_OK.match(to):
         return False
-    if to.strip().lower() == config.INFO_EMAIL.lower():
-        db.run("INSERT INTO outbox(created, subject, body, reply_to) VALUES(?,?,?,?)",
-               time.time(), subject[:200], body[:8000], reply_to[:200])
-        return True
-    if not config.SMTP_HOST:
-        return False
-    msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = config.MAIL_FROM, to, subject
-    if reply_to:
-        msg["Reply-To"] = reply_to
-    msg.set_content(body)
-    try:
-        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as s:
-            s.starttls()
-            if config.SMTP_USER:
-                s.login(config.SMTP_USER, config.SMTP_PASSWORD)
-            s.send_message(msg)
-        return True
-    except Exception as e:                       # never break an order over e-mail
-        log.warning("mail to %s failed: %s", to, e)
-        return False
+    if config.TEST_EMAIL and to.lower() == config.TEST_EMAIL:
+        return False                          # owner test address: no real mail
+    to_addr = None if to.lower() == config.INFO_EMAIL.lower() else to
+    db.run("INSERT INTO outbox(created, to_addr, subject, body, reply_to) VALUES(?,?,?,?,?)",
+           time.time(), to_addr, subject[:200], body[:8000], (reply_to or "")[:200])
+    return True

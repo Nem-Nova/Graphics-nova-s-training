@@ -1,7 +1,7 @@
 """Background worker: uploaded pages -> AI reading -> refined tactile PDF + proof previews."""
 from __future__ import annotations
 import json, logging, os, queue, shutil, subprocess, threading, traceback
-from app import config, db, mailer
+from app import config, db, emails, mailer
 from app.ai import prepare_image, read_page
 from app.convert import refine_scene, build_pdf, previews
 from app.pricing import order_price_cents
@@ -83,6 +83,9 @@ def process(oid: str):
         db.update_order(oid, status="not_workable", description=description,
                         status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
                         notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0)
+        o = db.one("SELECT * FROM orders WHERE id=?", oid)
+        mailer.send(o["email"], "We couldn't make a tactile graphic from your upload",
+                    emails.not_workable(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"))
         return
     final = os.path.join(d, "tactile.pdf")
     if len(pdfs) == 1:
@@ -96,5 +99,5 @@ def process(oid: str):
                     report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
                     tactile_pages=n_tactile, price_cents=order_price_cents(workable), error=None)
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
-    mailer.send(o["email"], "Your tactile graphic proof is ready",
-                f"Your proof is ready to review and approve:\n{config.PUBLIC_URL}/o/{oid}?t={o['token']}\n\nNova's Training")
+    mailer.send(o["email"], "Your tactile graphics proof is ready",
+                emails.proof_ready(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}", o))

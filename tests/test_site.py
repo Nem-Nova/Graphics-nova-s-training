@@ -308,3 +308,15 @@ def test_wordpress_mail_relay(site):
     assert client.get("/relay/outbox", headers={"X-Nova-Key": key}).json()["messages"] == []
     h = client.get("/healthz").json()
     assert h["email_relay"] is True and h["emails_waiting"] == 0
+
+
+def test_customer_emails_queued(site):
+    client, jobs, calls, db = site
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
+    jobs.process(ids(r)[0])
+    rows = db.all_("SELECT to_addr, subject, body FROM outbox ORDER BY id")
+    subjects = [(x["to_addr"], x["subject"]) for x in rows]
+    assert any(s == "We're making your tactile graphics" and t and "@" in t for t, s in subjects), subjects
+    assert any("proof is ready" in s for t, s in subjects), subjects
+    proof = next(x for x in rows if "proof is ready" in x["subject"])
+    assert "/o/" in proof["body"] and "$6.00" in proof["body"] and "reply" in proof["body"]
