@@ -54,6 +54,21 @@ SCENE_TOOL = {
     },
 }
 
+def _strict(schema):
+    """Strict tool use: every object closed, no array length limits (we check those ourselves)."""
+    if isinstance(schema, dict):
+        out = {k: _strict(v) for k, v in schema.items() if k not in ("minItems", "maxItems")}
+        if out.get("type") == "object":
+            out["additionalProperties"] = False
+        return out
+    if isinstance(schema, list):
+        return [_strict(x) for x in schema]
+    return schema
+
+
+STRICT_TOOL = {"name": SCENE_TOOL["name"], "description": SCENE_TOOL["description"], "strict": True,
+               "input_schema": _strict(SCENE_TOOL["input_schema"])}
+
 SYSTEM = """You are an expert tactile graphics transcriber following the BANA Guidelines and Standards for Tactile Graphics.
 You receive one page image (a worksheet, diagram, chart, map or photo) and produce a plan for a tactile version that a blind student will read by touch on swell paper.
 
@@ -106,7 +121,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     text += "\nCall submit_tactile_plan with the plan."
     body = {
         "model": MODEL, "max_tokens": 16000, "system": SYSTEM,
-        "tools": [SCENE_TOOL], "tool_choice": {"type": "auto"},
+        "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
             {"type": "text", "text": text}]}],
@@ -118,6 +133,11 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         for attempt in range(2):
             r = client.post(API_URL, json=body, headers={
                 "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            if r.status_code == 400 and body["tools"][0].get("strict"):
+                # strict schema rejected by the API: fall back to the plain tool rather than fail the order
+                body["tools"] = [SCENE_TOOL]
+                r = client.post(API_URL, json=body, headers={
+                    "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
             if r.status_code >= 400:
                 raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
             msg = r.json()
