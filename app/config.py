@@ -29,3 +29,6 @@ PACKS = {
     "pack10": {"pages": 10, "cents": 4000, "name": "10-page pack"},
     "pack25": {"pages": 25, "cents": 9000, "name": "25-page pack"},
 }
+
+# Salt for anonymous visitor counting; any stable random string. Falls back to the admin password.
+VISITOR_SALT = os.environ.get("VISITOR_SALT", "") or os.environ.get("ADMIN_PASSWORD", "") or "nova-graphics"

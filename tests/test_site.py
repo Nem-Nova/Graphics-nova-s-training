@@ -268,7 +268,11 @@ def test_landing_seo(site):
 def test_mailed_copies_interest(site):
     client, jobs, calls, db = site
     assert client.post("/interest/mail").status_code == 204
-    assert client.post("/interest/mail").status_code == 204          # same visitor: counted once
+    assert client.post("/interest/mail").status_code == 204          # within 2 s: burst guard, not counted
+    db.run("UPDATE interest SET created = created - 10")
+    import app.main as m
+    m._beacon_last.clear()
+    assert client.post("/interest/mail").status_code == 204          # a later choice counts again
     # choosing mail and submitting the order form (no JavaScript) shows the coming-soon page and logs it
     r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
     data = {"email": "mom@example.com", "delivery": "mail", "purpose": "math homework"}
@@ -281,6 +285,8 @@ def test_mailed_copies_interest(site):
     assert r.headers["location"] == "/mailed-copies?thanks=1"
     assert "Thank you" in client.get("/mailed-copies?thanks=1").text
     html = client.get("/admin", auth=("nem", "testpass")).text
-    assert "Messages sent: 1" in html and "Weekly science diagrams" in html
-    assert "printed tactile copies\": 2" in html.replace("&#34;", '"').replace("&quot;", '"')
+    h = html.replace("&#34;", '"').replace("&quot;", '"')
+    assert "Messages asking for it: 1" in h and "Weekly science diagrams" in h
+    assert 'tactile copies" was chosen: 3' in h          # two beacon choices + one no-JavaScript order submit
+    assert "Different people who chose it: 1" in h
     assert len(db.all_("SELECT * FROM orders WHERE email='mom@example.com'")) == 0

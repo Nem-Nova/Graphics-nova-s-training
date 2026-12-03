@@ -8,9 +8,9 @@
 <link rel="icon" href="https://novastraining.com/wp-content/uploads/2025/10/novatr.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=3">
-<script src="/static/app.js?v=3" defer></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Playfair+Display:wght@600;700&family=Open+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="/static/style.css?v=4">
+<script src="/static/app.js?v=4" defer></script>
 </head>
 <body class="{% block body_class %}inner{% endblock %}">
 <a class="skip" href="#main">Skip to content</a>
@@ -23,7 +23,16 @@
         <li><a href="https://novastraining.com/">Home</a></li>
         <li><a href="https://novastraining.com/about-us/">About us</a></li>
         <li><a href="https://novastraining.com/services-2/">Services</a></li>
-        <li><a href="https://novastraining.com/resources/">Resources</a></li>
+        <li class="has-sub"><a href="https://novastraining.com/resources/">Resources</a><button type="button" class="submenu-toggle" aria-expanded="false" aria-controls="sub-resources" hidden><span class="vh">Resources submenu</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
+          <ul class="sub" id="sub-resources">
+            <li><a href="https://novastraining.com/what-is-assistive-technology/">What Is Assistive Technology?</a></li>
+            <li><a href="https://novastraining.com/assistive-technology-work-training/">Training for Work</a></li>
+            <li><a href="https://novastraining.com/assistive-technology-training-kids-teens/">Training for Kids &amp; Teens</a></li>
+            <li><a href="https://novastraining.com/screen-magnification-training/">Screen Magnification</a></li>
+            <li><a href="https://novastraining.com/mac-accessibility-training/">Mac Accessibility</a></li>
+            <li><a href="https://novastraining.com/accessibility-apps-everyday-life/">Everyday Apps</a></li>
+            <li><a href="https://novastraining.com/multi-disability-assistive-technology-training/">Multi-Disability Training</a></li>
+          </ul></li>
         <li><a href="https://novastraining.com/faqs/">FAQ</a></li>
         <li><a href="https://novastraining.com/contact-us/">Contact Us</a></li>
       </ul>
@@ -37,7 +46,7 @@
 <footer class="site-footer">
   <div class="wrap footer-grid">
     <section aria-label="About Nova's Training">
-      <img src="https://novastraining.com/wp-content/uploads/2025/10/nava-logo-e1760948895380-1024x143.png" alt="Nova's Training" width="177" height="25" loading="lazy">
+      <p class="footer-brand"><svg aria-hidden="true" width="22" height="18" viewBox="0 0 24 20"><path fill="#0085ff" d="M12 0L0 6l12 6 9.8-4.9V14H24V6L12 0zm-7 9.6V14c0 2.2 3.1 4 7 4s7-1.8 7-4V9.6L12 13 5 9.6z"/></svg> Nova's Training</p>
       <p>Empowering independence through accessible technology training.</p>
     </section>
     <section aria-labelledby="f-quick">

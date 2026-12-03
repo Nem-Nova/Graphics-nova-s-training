@@ -128,3 +128,39 @@ table { border-collapse:collapse; width:100%; margin:1rem 0; } th, td { border:1
   .js #primary-nav[data-open="false"] ~ .header-cta { display:none; }
   .js #primary-nav[data-open="true"] ~ .header-cta { margin-bottom:1rem; }
 }
+
+/* --- Closer match to novastraining.com --- */
+/* Navy page with light content panels inset, like the main site's sections. */
+body.landing { background:var(--navy); }
+body.landing .band { background:transparent; padding:1.75rem 0; }
+body.landing .band > .wrap { background:var(--light); border-radius:4px; padding:3.5rem clamp(1.25rem, 4vw, 3.25rem); }
+body.landing .band.light > .wrap { background:#fff; }
+body.landing .band > .wrap.narrow { max-width:52rem; }
+body.landing .band:not(.light) .card { background:#fff; }
+body.landing .band p, body.landing .band li { font-family:"Open Sans", Poppins, sans-serif; }
+/* Card titles use Playfair Display, as on the main site. */
+.card h3, .steps h3, .faq h3 { font-family:"Playfair Display", Georgia, serif; font-weight:600; font-size:1.3rem; }
+.card { box-shadow:6px 6px 9px rgba(0,0,0,.12); padding:1.75rem; }
+.btn-dark { background:var(--ink); color:#fff; } .btn-dark:hover { background:#1f2937; }
+
+/* Resources dropdown */
+#primary-nav li { position:relative; }
+#primary-nav .has-sub { display:flex; align-items:center; flex-wrap:wrap; }
+.submenu-toggle { background:none; border:0; padding:.4rem; margin-left:-.6rem; color:var(--blue); cursor:pointer; line-height:0; }
+#primary-nav ul.sub { display:block; position:absolute; top:100%; left:0; min-width:16rem; background:#fff; border:1px solid #e5e7eb; border-radius:6px; box-shadow:0 10px 24px rgba(7,6,20,.12); padding:.4rem 0; z-index:30; }
+#primary-nav ul.sub[hidden] { display:none; }
+#primary-nav ul.sub a { padding:.55rem 1rem; color:var(--ink); }
+@media (max-width: 960px) {
+  #primary-nav ul.sub { position:static; box-shadow:none; border:0; flex-basis:100%; padding-left:1rem; }
+}
+
+/* Footer brand, like the main site's footer */
+.footer-brand { display:flex; align-items:center; gap:.5rem; color:#fff; font:700 1.35rem Poppins, sans-serif; margin:0 0 .75rem; }
+
+/* Credibility section */
+.about-grid { display:grid; grid-template-columns:1.3fr 1fr; gap:2.5rem; align-items:start; }
+@media (max-width: 860px) { .about-grid { grid-template-columns:1fr; } }
+.stat-list { list-style:none; padding:0; margin:0; display:grid; gap:1rem; }
+.stat-list li { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.1rem 1.25rem; box-shadow:6px 6px 9px rgba(0,0,0,.08); }
+.stat-list strong { display:block; font:600 1.15rem "Playfair Display", Georgia, serif; color:var(--ink); }
+.soon-callout { margin-top:1.5rem; background:#fff; border-left:6px solid #f1a208; border-radius:6px; padding:1rem 1.25rem; }

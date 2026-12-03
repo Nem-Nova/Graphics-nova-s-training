@@ -1,6 +1,6 @@
 """graphics.novastraining.com — order site for AI-made tactile graphics."""
 from __future__ import annotations
-import hmac, io, json, os, re, secrets, time, logging
+import hashlib, hmac, io, json, os, re, secrets, time, logging
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -133,24 +133,31 @@ def home(request: Request):
     return index_page(request)
 
 
-def log_interest(kind, email="", message="", source=""):
-    db.run("INSERT INTO interest(kind, created, email, message, source) VALUES(?,?,?,?,?)",
-           kind, time.time(), email[:200], message[:4000], source[:40])
+def visitor_id(request: Request) -> str:
+    """Anonymous, non-reversible visitor id (salted hash of IP and browser), only for counting unique people."""
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    ua = request.headers.get("user-agent", "")
+    return hashlib.sha256(f"{config.VISITOR_SALT}|{ip}|{ua}".encode()).hexdigest()[:16]
 
 
-_beacon_seen: dict[str, float] = {}
+def log_interest(kind, email="", message="", source="", visitor=""):
+    db.run("INSERT INTO interest(kind, created, email, message, source, visitor) VALUES(?,?,?,?,?,?)",
+           kind, time.time(), email[:200], message[:4000], source[:40], visitor)
+
+
+_beacon_last: dict[str, float] = {}
 
 
 @app.post("/interest/mail", status_code=204)
 def interest_beacon(request: Request):
-    """Counts each time someone picks 'mail me printed copies' (one per visitor per 10 minutes)."""
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
+    """Logs every time someone picks 'mail me printed copies'. Only a burst guard (2 seconds) against scripted spam."""
+    v = visitor_id(request)
     now = time.time()
-    if now - _beacon_seen.get(ip, 0) > 600:
-        _beacon_seen[ip] = now
-        log_interest("mail_selected", source="form")
-    if len(_beacon_seen) > 5000:
-        _beacon_seen.clear()
+    if now - _beacon_last.get(v, 0) >= 2:
+        _beacon_last[v] = now
+        log_interest("mail_selected", source="form", visitor=v)
+    if len(_beacon_last) > 5000:
+        _beacon_last.clear()
 
 
 @app.get("/mailed-copies", response_class=HTMLResponse)
@@ -167,7 +174,7 @@ def mail_interest(request: Request, message: str = Form(""), email: str = Form("
     if email and not EMAIL_RE.match(email):
         return page(request, "mailed.html", status=400, error="That email address doesn't look right. Check it, or leave it blank.",
                     mi_message=message, mi_email=email)
-    log_interest("mail_feedback", email=email, message=message, source="form")
+    log_interest("mail_feedback", email=email, message=message, source="form", visitor=visitor_id(request))
     mailer.send(config.INFO_EMAIL, "Request: mailed tactile graphics",
                 f"Someone asked for mailed tactile copies on {config.PUBLIC_URL}.\n\n"
                 f"Email: {email or '(not given)'}\n\nMessage:\n{message or '(no message)'}\n", reply_to=email)
@@ -239,7 +246,8 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
                        delivery: str = Form("digital")):
     form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery}
     if delivery == "mail":
-        log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit")
+        log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit",
+                     visitor=visitor_id(request))
         return page(request, "mailed.html", mi_email=email.strip(), mi_message=purpose.strip())
     errors = []
     if not EMAIL_RE.match(email.strip()):
@@ -478,6 +486,10 @@ def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
     packs = db.all_("SELECT * FROM packs WHERE status='active' ORDER BY created DESC LIMIT 200")
     paid = db.one("SELECT COALESCE(SUM(amount_cents),0) AS c FROM payments WHERE status='captured'")["c"]
     interest = {r["kind"]: r["n"] for r in db.all_("SELECT kind, COUNT(*) AS n FROM interest GROUP BY kind")}
+    interest["mail_people"] = db.one("SELECT COUNT(DISTINCT visitor) AS n FROM interest WHERE kind='mail_selected' "
+                                     "AND visitor IS NOT NULL")["n"]
+    since = time.time() - 30*86400
+    interest["mail_30d"] = db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"]
     feedback = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 100")
     return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg,
                 interest=interest, feedback=feedback,

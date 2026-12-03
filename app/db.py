@@ -30,6 +30,9 @@ def conn():
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        cols = [r[1] for r in c.execute("PRAGMA table_info(interest)")]
+        if "visitor" not in cols:
+            c.execute("ALTER TABLE interest ADD COLUMN visitor TEXT")
         _local.c = c
     return c
 

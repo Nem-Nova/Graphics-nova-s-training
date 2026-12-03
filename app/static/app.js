@@ -47,7 +47,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const panel = document.getElementById("mail-panel");
   const live = document.getElementById("delivery-live");
   if (!digital || !mail || !details || !panel) return;
-  let counted = false;
   const sync = (announce) => {
     const isMail = mail.checked;
     details.hidden = isMail;
@@ -55,10 +54,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!announce) return;
     if (isMail) {
       live.textContent = "Mailed copies are coming soon. A short form to tell us you need them is below.";
-      if (!counted) {
-        counted = true;
-        try { navigator.sendBeacon ? navigator.sendBeacon("/interest/mail") : fetch("/interest/mail", { method: "POST" }); } catch (e) {}
-      }
+      try { navigator.sendBeacon ? navigator.sendBeacon("/interest/mail") : fetch("/interest/mail", { method: "POST" }); } catch (e) {}
     } else {
       live.textContent = "Digital download selected. The order form is below.";
     }
@@ -72,4 +68,21 @@ document.addEventListener("DOMContentLoaded", () => {
     sync(true);
     digital.focus();
   }));
+});
+
+// Resources submenu in the header (disclosure button, like novastraining.com's dropdown).
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".submenu-toggle").forEach((btn) => {
+    const menu = document.getElementById(btn.getAttribute("aria-controls"));
+    if (!menu) return;
+    btn.hidden = false;
+    menu.hidden = true;
+    const set = (open) => { btn.setAttribute("aria-expanded", String(open)); menu.hidden = !open; };
+    btn.addEventListener("click", () => set(btn.getAttribute("aria-expanded") !== "true"));
+    const li = btn.closest("li");
+    li.addEventListener("keydown", (e) => { if (e.key === "Escape" && btn.getAttribute("aria-expanded") === "true") { set(false); btn.focus(); } });
+    li.addEventListener("focusout", (e) => { if (!li.contains(e.relatedTarget)) set(false); });
+    li.addEventListener("mouseenter", () => { if (window.matchMedia("(hover: hover) and (min-width: 961px)").matches) set(true); });
+    li.addEventListener("mouseleave", () => { if (window.matchMedia("(hover: hover) and (min-width: 961px)").matches) set(false); });
+  });
 });

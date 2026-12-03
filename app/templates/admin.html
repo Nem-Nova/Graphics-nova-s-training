@@ -6,7 +6,11 @@
 <p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
 
 <h2>Demand for mailed copies</h2>
-<p>Times someone chose "Mail me printed tactile copies": {{ interest.get('mail_selected', 0) }}. Messages sent: {{ interest.get('mail_feedback', 0) }}.</p>
+<ul>
+  <li>Times "Mail me printed tactile copies" was chosen: {{ interest.get('mail_selected', 0) }} ({{ interest.get('mail_30d', 0) }} in the last 30 days)</li>
+  <li>Different people who chose it: {{ interest.get('mail_people', 0) }}</li>
+  <li>Messages asking for it: {{ interest.get('mail_feedback', 0) }}</li>
+</ul>
 {% if feedback %}
 <table>
 <caption>Mailed-copy requests, newest first</caption>
