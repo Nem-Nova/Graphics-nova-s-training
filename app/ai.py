@@ -200,6 +200,11 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
             for sh in it.get("shapes", []) if isinstance(it.get("shapes"), list) else []:
                 if not isinstance(sh, dict):
                     continue
+                # strict mode sends placeholders ([] / "") for fields that don't apply: drop them
+                if sh.get("kind") == "ellipse":
+                    sh.pop("points", None)
+                else:
+                    sh.pop("center", None); sh.pop("radius", None)
                 if sh.get("kind") == "ellipse":
                     if inside(sh.get("center")) and isinstance(sh.get("radius"), list) and len(sh["radius"]) == 2:
                         shapes.append(sh)
@@ -215,7 +220,7 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
                 if isinstance(lb, dict) and inside(lb.get("anchor")) and seg_ok(lb.get("segments")):
                     labels.append(lb)
             ras = [r for r in (it.get("right_angles") or []) if isinstance(r, dict) and inside(r.get("corner"))]
-            items.append({"type": "figure", "number": it.get("number"), "shapes": shapes,
+            items.append({"type": "figure", "number": it.get("number") or None, "shapes": shapes,
                           "kind": it.get("kind") if it.get("kind") in ("diagram", "artwork") else "diagram",
                           "labels": labels, "right_angles": ras})
     return {"status": scene.get("status", "ok"), "status_reason": scene.get("status_reason", ""),
