@@ -399,4 +399,4 @@ def test_area_textures_and_key():
     assert r["min_clearance_mm"] >= 3.0
     text = "\n".join("\n".join(p) for p in r["brf"])
     assert '%AD$ "P' in text                                  # key entry "shaded part" for the dots texture
-    assert "FARM" in text                                     # and for the diagonal texture
+    assert "F>M" in text                                      # and "farm" for the diagonal texture
