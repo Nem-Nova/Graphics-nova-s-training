@@ -81,7 +81,7 @@ Principles:
 - Mark right angles with right_angles when the print shows a right-angle box.
 - Rays/arrows: use kind "arrow" with the tip as the last point.
 - Charts: redraw from the data (axes, bars, gridlines) rather than tracing; label axes and values.
-- Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose. If it cannot be made understandable by touch, set status "not_workable" and explain why in status_reason.
+- Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose. A photo of a whole scene with many overlapping objects (a busy street, a crowd, a cluttered room) and no purpose naming one subject is "not_workable": say why and suggest uploading a photo of one object or giving a purpose. Never output a jumble of fragments; if the result wouldn't be recognisable by touch, decline.
 - If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
 - Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
 - Coordinates are pixels in the image as given (origin top-left).

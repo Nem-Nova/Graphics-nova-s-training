@@ -250,6 +250,12 @@ class Layout:
         same size it would have full width (figures are never shrunk to share a row)."""
         num_w = 34 if fig.get("number") else 6
         s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
+        if fig.get("_solo") and not getattr(self.page, "closed", False) and self.y > self.page.top + 1:
+            # A page's only figure may shrink a little (never below 70%) to sit under its instructions
+            # instead of leaving them alone on a page.
+            room = self.room() - 2*FIG_PAD
+            if bh * s_full > room and room >= 0.7 * bh * s_full:
+                s_full = room / bh
         prev = getattr(self, "_row", None)
         if prev and prev["page"] is self.page:
             col_l = PAGE_W / 2 + 2

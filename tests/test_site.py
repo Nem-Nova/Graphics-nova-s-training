@@ -351,3 +351,11 @@ def test_one_bad_page_does_not_fail_order(site, monkeypatch):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     assert o["status"] == "proof" and o["workable_pages"] == 1 and o["price_cents"] == 600
     assert "technical problem" in o["notes"] and "boom" in o["error"]
+
+
+def test_drawings_page_and_prefill(site):
+    client, *_ = site
+    html = client.get("/drawings").text
+    assert "Feel your child" in html and 'href="/?for=drawing#order"' in html and "drawing-pair.png" in html
+    assert "A drawing by my child" in client.get("/?for=drawing").text
+    assert "/drawings" in client.get("/sitemap.xml").text
