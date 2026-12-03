@@ -16,6 +16,7 @@ Scene format (coordinates are pixels in the image the AI was shown):
 }
 """
 from __future__ import annotations
+import copy
 import math, subprocess, os
 import numpy as np, cv2
 from reportlab.pdfgen import canvas
@@ -26,6 +27,7 @@ from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH
 from app.braille import rich_cells, translator
 
 KEY_RESERVE = LINE_PITCH * 3.2
+FIG_PAD = 10
 WIDTH = {"main": 1.5, "detail": 1.0}
 
 
@@ -207,6 +209,7 @@ class Layout:
         self.y = p.top
         self.pages.append(p)
         self.page = p
+        self._row = None
 
     def room(self):
         return PAGE_H - MARGIN - KEY_RESERVE - self.y
@@ -214,28 +217,110 @@ class Layout:
     def add_text(self, segments):
         cells = self.cells(segments)
         lines_needed = max(1, math.ceil(len(cells) / 30))
-        if lines_needed * LINE_PITCH > self.room():
+        if getattr(self.page, "closed", False):
             self.new_page()
+        elif lines_needed * LINE_PITCH > self.room():
+            if not self.page.key and lines_needed * LINE_PITCH <= self.room() + KEY_RESERVE:
+                self.page.closed = True    # uses the key space, so nothing else goes on this page
+            else:
+                self.new_page()
+        self._row = None
         self.y = self.page.place_lines(cells, MARGIN, self.y) + LINE_PITCH * 0.3
 
-    def add_figure(self, fig):
+    def _scale(self, fig, x_left, x_right):
+        """Scale for a figure drawn between x_left and x_right. Size targets never depend on the column."""
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
-        has_num = bool(fig.get("number"))
-        pad = 14
-        x_left = MARGIN + (34 if has_num else 6)
-        avail_w = PAGE_W - MARGIN - 6 - x_left
+        avail_w = x_right - 6 - x_left
         s = min(avail_w / bw, target_long_side(fig) / max(bw, bh))
-        full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*pad
-        s = min(s, full_h / bh)
-        fig_h = bh * s
-        if fig_h + 2*pad > self.room():
+        full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*FIG_PAD
+        return min(s, full_h / bh), bh
+
+    def _label_room(self, fig):
+        w = 0.0
+        for lb in fig.get("labels", []):
+            w = max(w, len(self.cells(lb["segments"])) * CELL_PITCH)
+        return w
+
+    def add_figure(self, fig):
+        """Place a figure full width, or beside the previous figure when it fits there at the
+        same size it would have full width (figures are never shrunk to share a row)."""
+        num_w = 34 if fig.get("number") else 6
+        s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
+        prev = getattr(self, "_row", None)
+        if prev and prev["page"] is self.page:
+            col_l = PAGE_W / 2 + 2
+            s_col, _ = self._scale(fig, col_l + num_w, PAGE_W - MARGIN)
+            (mx, _), (Mx, _) = figure_bbox(fig)
+            fits_w = (Mx - mx) * s_full + 2 * self._label_room(fig) + num_w + 8 <= PAGE_W - MARGIN - col_l
+            fits_h = bh * s_full + 2*FIG_PAD <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
+            if s_col >= s_full - 1e-9 and fits_w and fits_h:
+                trial = copy.deepcopy(self.page)
+                n_notes = len(self.notes)
+                h = self._draw(trial, fig, col_l, PAGE_W - MARGIN, prev["top"], s_full)
+                if h is not None and len(self.notes) == n_notes and self._clear(trial):
+                    self.pages[-1] = self.page = trial
+                    self.y = max(self.y, prev["top"] + h)
+                    self._row = None
+                    return
+                del self.notes[n_notes:]
+        fig_h = bh * s_full
+        if getattr(self.page, "closed", False):
+            self.new_page()
+        elif fig_h + 2*FIG_PAD > self.room():
+            # Try the space kept for a key: fine if this figure needs no key and the page checks clean.
+            if self.y > self.page.top + 1 and fig_h + 2*FIG_PAD <= self.room() + KEY_RESERVE:
+                trial = copy.deepcopy(self.page)
+                n_notes = len(self.notes)
+                h = self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, self.y, s_full)
+                if not trial.key and len(self.notes) == n_notes and self._clear(trial):
+                    trial.closed = True
+                    self.pages[-1] = self.page = trial
+                    self.y += h
+                    self._row = None
+                    return
+                del self.notes[n_notes:]
             if self.y > self.page.top + 1 or self.page.key:
                 self.new_page()
         top = self.y
-        p = self.page
+        # Draw in the left half when narrow enough, so the next figure can sit beside it.
+        (mx, _), (Mx, _) = figure_bbox(fig)
+        half_r = PAGE_W / 2 - 2
+        s_half, _ = self._scale(fig, MARGIN + num_w, half_r)
+        narrow = (s_half >= s_full - 1e-9 and
+                  (Mx - mx) * s_full + 2 * self._label_room(fig) + num_w + 8 <= half_r - MARGIN)
+        if narrow:
+            trial = copy.deepcopy(self.page)
+            n_notes = len(self.notes)
+            h = self._draw(trial, fig, MARGIN, half_r, top, s_full)
+            if h is not None and len(self.notes) == n_notes and self._clear(trial):
+                self.pages[-1] = self.page = trial
+                self.y = top + h
+                self._row = {"page": self.page, "top": top}
+                return
+            del self.notes[n_notes:]
+        self.y = top + self._draw(self.page, fig, MARGIN, PAGE_W - MARGIN, top, s_full)
+        self._row = None
+
+    @staticmethod
+    def _clear(page):
+        try:
+            q = page.qa()
+        except Exception:
+            return False
+        c = q["min_clearance_mm"]
+        return q["dots_within_margins"] and (c is None or c >= 3.0)
+
+    def _draw(self, p, fig, x0, x1, top, s):
+        (mx, my), (Mx, My) = figure_bbox(fig)
+        bw, bh = max(Mx - mx, 1), max(My - my, 1)
+        has_num = bool(fig.get("number"))
+        pad = FIG_PAD
+        x_left = x0 + (34 if has_num else 6)
+        avail_w = x1 - 6 - x_left
+        fig_h = bh * s
         if has_num:
-            p.place_text(self.cells([{"text": fig["number"]}]), MARGIN, top)
+            p.place_text(self.cells([{"text": fig["number"]}]), x0, top)
         ox = x_left + (avail_w - bw*s) / 2
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
@@ -274,14 +359,14 @@ class Layout:
             if len(legs) >= 2:
                 a, b = legs[0]*5, legs[1]*5
                 p.add([tuple(c+a), tuple(c+a+b), tuple(c+b)], 1.0)
-        p.bounds = (MARGIN, top, PAGE_W - MARGIN, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
+        p.bounds = (x0, top, x1, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
         for lb in fig.get("labels", []):
             try:
                 p.label(self.cells(lb["segments"]), *T(lb["anchor"]))
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
         p.bounds = None
-        self.y = top + fig_h + 2*pad
+        return fig_h + 2*pad
 
     def render(self, pdf_path):
         c = canvas.Canvas(pdf_path, pagesize=(PAGE_W*mm, PAGE_H*mm))
