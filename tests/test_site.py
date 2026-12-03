@@ -359,3 +359,26 @@ def test_drawings_page_and_prefill(site):
     assert 'id="drawings"' in html and "Feel your child" in html and 'href="/?for=drawing#order"' in html
     assert "A drawing by my child" in client.get("/?for=drawing").text
     assert client.get("/drawings", follow_redirects=False).headers["location"] == "/#drawings"
+
+
+def test_embosser_formats_built_and_downloadable(site):
+    client, jobs, calls, db = site
+    import zipfile, io, subprocess
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
+    oid, t = ids(r)
+    jobs.process(oid)
+    db.update_order(oid, status="paid")
+    html = client.get(f"/o/{oid}?t={t}").text
+    for fmt in ("swell", "viewplus", "index", "brf"):
+        assert f"fmt={fmt}" in html
+    vp = client.get(f"/o/{oid}/download?t={t}&fmt=viewplus")
+    assert vp.status_code == 200 and vp.content[:4] == b"%PDF"
+    d = jobs.order_dir(oid)
+    fonts = subprocess.run(["pdffonts", os.path.join(d, "tactile-viewplus.pdf")], capture_output=True, text=True).stdout
+    assert "Braille29" in fonts and " no " in fonts.split("Braille29")[1].splitlines()[0]   # not embedded
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/o/{oid}/download?t={t}&fmt=index").content))
+    names = z.namelist()
+    assert "README.txt" in names and "braille.brf" in names and "page-01.png" in names and "page-01-lines.png" in names
+    brf = client.get(f"/o/{oid}/download?t={t}&fmt=brf").text
+    assert brf.strip() and all(ord(c) < 128 for c in brf)
+    assert client.get(f"/o/{oid}/download?t={t}&fmt=nope").status_code == 200        # unknown -> swell

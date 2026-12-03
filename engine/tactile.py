@@ -44,6 +44,7 @@ class Page:
         self.tr = tr or to_braille   # text -> list of 6-dot cell masks (braille code chosen by the customer)
         self.strokes = []   # (pts_mm, width_mm, closed, fill, dash)
         self.dots = []      # braille dot centres (mm, y down)
+        self.runs = []      # (x, y, cells): every braille run placed, for embosser formats and BRF
         self.key = []
         self.leaders = set()
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
@@ -80,6 +81,7 @@ class Page:
         return y
 
     def place_cells(self, cells, x, y, register=True):
+        self.runs.append((x, y, list(cells)))
         for i, m in enumerate(cells):
             self.dots += cell_dots(m, x + i*CELL_PITCH, y)
         w, h = braille_size(cells)
@@ -93,6 +95,7 @@ class Page:
 
     def place_text(self, text, x, y, register=True):
         cells = self._cells(text)
+        self.runs.append((x, y, list(cells)))
         for i, m in enumerate(cells):
             self.dots += cell_dots(m, x + i*CELL_PITCH, y)
         w, h = braille_size(cells)
@@ -193,8 +196,14 @@ class Page:
         self.draw(c)
         c.save()
 
-    def draw(self, c):
-        """Draw this page onto a reportlab canvas and end the page."""
+    def draw(self, c, mode="swell"):
+        """Draw this page onto a reportlab canvas and end the page.
+
+        mode "swell": braille as round dots (swell paper, PIAF).
+        mode "viewplus": braille as characters in a ViewPlus braille font (see app/formats.py),
+                         so ViewPlus/APH software embosses real braille cells.
+        mode "lines": graphics only, no braille (for importing into embosser graphics software).
+        """
         self.finish_key()
         c.setFillGray(0); c.setStrokeGray(0)
         c.setLineCap(1); c.setLineJoin(1)
@@ -208,8 +217,12 @@ class Page:
             if closed: p.close()
             c.drawPath(p, stroke=1, fill=1 if fill else 0)
         c.setDash([])
-        for x, y in self.dots:
-            c.circle(x*mm, (PAGE_H-y)*mm, DOT_DIAM/2*mm, stroke=0, fill=1)
+        if mode == "swell":
+            for x, y in self.dots:
+                c.circle(x*mm, (PAGE_H-y)*mm, DOT_DIAM/2*mm, stroke=0, fill=1)
+        elif mode == "viewplus":
+            from app import formats
+            formats.draw_braille_font(c, self.runs)
         c.showPage()
 
 

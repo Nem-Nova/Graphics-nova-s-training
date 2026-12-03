@@ -36,7 +36,8 @@ def not_workable(link):
 def paid(link, o):
     return ("Thank you for your payment. Your tactile graphics are ready to download.\n\n"
             f"Download your print-ready PDF here:\n{link}\n\n"
-            "Print it on swell paper and run it through your fuser, or send it to your graphics embosser. "
+            "On that page you'll find a version for swell paper, one for ViewPlus and APH embossers, one for Index "
+            "embossers, and a braille text file. "
             "Keep this email: the link keeps working if you need to download it again." + SIGN)
 
 

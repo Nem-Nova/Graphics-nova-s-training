@@ -1,7 +1,7 @@
 """Background worker: uploaded pages -> AI reading -> refined tactile PDF + proof previews."""
 from __future__ import annotations
 import json, logging, os, queue, shutil, subprocess, threading, traceback
-from app import config, db, emails, mailer
+from app import config, db, emails, formats, mailer
 from app.ai import prepare_image, read_page
 from app.convert import refine_scene, build_pdf, previews
 from app.pricing import order_price_cents
@@ -55,6 +55,7 @@ def process(oid: str):
     pages = sorted(f for f in os.listdir(d) if f.startswith("src-") and f.endswith(".png"))
     scenes, pdfs, notes, reports = [], [], [], []
     page_errors = []
+    brf_pages = []
     workable = 0
     for i, src in enumerate(pages, 1):
         prepared = os.path.join(d, f"ai-{i}.png")
@@ -97,6 +98,7 @@ def process(oid: str):
             notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
             continue
         reports.append({"page": i, **rep, **{k: res[k] for k in ("pages", "min_clearance_mm")}})
+        brf_pages += res.get("brf", [])
         notes += [f"Page {i}: {n}" for n in res["notes"]]
         if scene["status"] == "simplified" and scene.get("status_reason"):
             notes.append(f"Page {i} was simplified: {scene['status_reason']}")
@@ -116,10 +118,21 @@ def process(oid: str):
                     emails.not_workable(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"))
         return
     final = os.path.join(d, "tactile.pdf")
-    if len(pdfs) == 1:
-        shutil.copy(pdfs[0], final)
-    else:
-        subprocess.run(["pdfunite", *pdfs, final], check=True)
+
+    def combine(parts, out):
+        if len(parts) == 1:
+            shutil.copy(parts[0], out)
+        else:
+            subprocess.run(["pdfunite", *parts, out], check=True)
+    combine(pdfs, final)
+    try:                                              # embosser formats; never block the swell-paper proof
+        combine([p[:-4] + "-viewplus.pdf" for p in pdfs], os.path.join(d, "tactile-viewplus.pdf"))
+        combine([p[:-4] + "-lines.pdf" for p in pdfs], os.path.join(d, "tactile-lines.pdf"))
+        formats.write_brf(brf_pages, os.path.join(d, "tactile.brf"))
+        formats.make_index_zip(final, os.path.join(d, "tactile-lines.pdf"), os.path.join(d, "tactile.brf"),
+                               os.path.join(d, "tactile-index.zip"))
+    except Exception:
+        log.warning("embosser formats failed for %s:\n%s", oid, traceback.format_exc())
     prev = os.path.join(d, "preview")
     shutil.rmtree(prev, ignore_errors=True)
     n_tactile = len(previews(final, prev))

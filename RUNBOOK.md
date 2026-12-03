@@ -45,6 +45,13 @@ failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytes
   novastraining.com ("Nova Graphics mail relay", source in `deploy/wp-notify-snippet.php`) fetches the outbox
   every 5 minutes and sends with WordPress mail from info@novastraining.com. WordPress.com blocks requests
   from servers, so WordPress pulls; don't try to push to WordPress.
+- `app/formats.py` download formats. Every order gets: `tactile.pdf` (swell paper, braille as dots),
+  `tactile-viewplus.pdf` (ViewPlus/APH: braille as text in an unembedded braille font so Tiger software embosses
+  real cells; open in Tiger Designer), `tactile-index.zip` (Index V5: page images, lines-only images, BRF, README),
+  `tactile.brf` (all braille text). Embosser formats are untested on hardware as of Dec 2026. Tuning without code,
+  in `/etc/nova-graphics.env`: VP_BRAILLE_FONT (default Braille29; newer TSS uses Braille36), VP_BRAILLE_SIZE
+  (29; 36 for Braille36), VP_BASELINE_MM and VP_X_MM (glyph position relative to our cell). Only new orders pick
+  up changes; use "Convert again" on admin to rebuild an old one.
 - Test mode: orders from TEST_EMAIL can download without paying and show debug details. Remove TEST_EMAIL at launch.
 
 ## Common problems

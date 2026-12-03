@@ -164,3 +164,7 @@ body.landing .band p, body.landing .band li { font-family:"Open Sans", Poppins, 
 .stat-list li { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.1rem 1.25rem; box-shadow:6px 6px 9px rgba(0,0,0,.08); }
 .stat-list strong { display:block; font:600 1.15rem "Playfair Display", Georgia, serif; color:var(--ink); }
 .soon-callout { margin-top:1.5rem; background:#fff; border-left:6px solid #f1a208; border-radius:6px; padding:1rem 1.25rem; }
+.downloads { list-style:none; padding:0; }
+.downloads li { border:1px solid #e5e7eb; border-radius:8px; padding:.9rem 1.1rem; margin:.75rem 0; }
+.downloads h3 { font-family:Poppins, sans-serif; font-size:1.05rem; margin:0 0 .3rem; }
+.downloads p { margin:0; }

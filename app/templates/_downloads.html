@@ -1,0 +1,11 @@
+<ul class="downloads">
+  <li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=swell">Swell paper (PIAF, Swell Form, capsule paper)</a></h3>
+    <p>PDF, {{ o.tactile_pages }} page{{ 's' if o.tactile_pages != 1 }}. Print at 100% size (turn off "fit to page") with black ink, then run each sheet through your fuser.</p></li>
+  {% if formats.viewplus %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=viewplus">ViewPlus or APH embosser (Tiger, Columbia, Delta, Rogue, PixBlaster, PageBlaster)</a> <span class="tag soon">New</span></h3>
+    <p>PDF with real braille text. Open it in Tiger Designer (part of the free Tiger Software Suite) and emboss from there, so the braille comes out as proper braille cells.</p></li>{% endif %}
+  {% if formats.index %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=index">Index embosser (Basic-D, Everest-D, FanFold-D, BrailleBox V5)</a> <span class="tag soon">New</span></h3>
+    <p>ZIP with a picture of each page for Index Braille Tactile Graphics, a lines-only version, and a braille file. Instructions are inside.</p></li>{% endif %}
+  {% if formats.brf %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=brf">Braille text only (BRF)</a></h3>
+    <p>All the words on every page, titles, instructions and labels, for any braille embosser or braille display.</p></li>{% endif %}
+</ul>
+<p>Something not printing right on your embosser? Email <a href="mailto:info@novastraining.com">info@novastraining.com</a> and tell us which model.</p>

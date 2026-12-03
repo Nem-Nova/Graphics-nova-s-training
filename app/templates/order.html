@@ -61,12 +61,8 @@
 
 {% elif o.status == 'paid' %}
 <h2>Download</h2>
-<p><a class="button" href="/o/{{ o.id }}/download?t={{ t }}">Download your tactile graphics (PDF, {{ o.tactile_pages }} page{{ 's' if o.tactile_pages != 1 }})</a></p>
-<h3>Printing tips</h3>
-<ul>
-  <li>Swell paper: print at 100% size (no "fit to page"), black ink only, then run the sheet through your fuser.</li>
-  <li>Graphics embosser: print the PDF through your embosser's driver at actual size.</li>
-</ul>
+<p>Pick the file for what you'll print on. All of them are included in your order.</p>
+{% include "_downloads.html" %}
 
 {% elif o.status in ('not_workable', 'failed') %}
 <h2>What happened</h2>
@@ -76,7 +72,8 @@
 
 {% if test %}
 <h2>Test details</h2>
-<p><a href="/o/{{ o.id }}/download?t={{ t }}">Download (test, unpaid)</a></p>
+<p>Downloads (test, unpaid):</p>
+{% include "_downloads.html" %}
 <ul>{% for i in range(1, o.source_pages + 1) %}<li><a href="/o/{{ o.id }}/scene/{{ i }}.json?t={{ t }}">AI plan for page {{ i }}</a></li>{% endfor %}</ul>
 <pre>{{ o.report or '' }}</pre>
 {% if o.error %}<pre>{{ o.error }}</pre>{% endif %}

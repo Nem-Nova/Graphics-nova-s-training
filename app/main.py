@@ -355,7 +355,7 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
     o = get_order(oid, t)
     prev_dir = os.path.join(jobs.order_dir(oid), "preview")
     previews = sorted(os.listdir(prev_dir)) if os.path.isdir(prev_dir) else []
-    return page(request, "order.html", o=o, t=t, new=new, msg=msg, previews=previews,
+    return page(request, "order.html", o=o, t=t, new=new, msg=msg, previews=previews, formats=order_formats(oid),
                 status_text=STATUS_TEXT.get(o["status"], o["status"]),
                 notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
                 link=f"{config.PUBLIC_URL}/o/{oid}?t={t}")
@@ -479,13 +479,30 @@ def _paid_mail(oid):
                 f"{o['email']} paid for order {oid} ({o['workable_pages']} page(s)) via {o['paid_via']}.")
 
 
+DOWNLOADS = {   # fmt: (file in the order folder, media type, extension)
+    "swell": ("tactile.pdf", "application/pdf", "pdf"),
+    "viewplus": ("tactile-viewplus.pdf", "application/pdf", "pdf"),
+    "index": ("tactile-index.zip", "application/zip", "zip"),
+    "brf": ("tactile.brf", "text/plain", "brf"),
+}
+
+
+def order_formats(oid):
+    d = jobs.order_dir(oid)
+    return {k: os.path.exists(os.path.join(d, v[0])) for k, v in DOWNLOADS.items()}
+
+
 @app.get("/o/{oid}/download")
-def download(oid: str, t: str = ""):
+def download(oid: str, t: str = "", fmt: str = "swell"):
     o = get_order(oid, t)
     if o["status"] != "paid" and not (is_test(o) and o["status"] == "proof"):
         raise HTTPException(402, "This order hasn't been paid yet.")
-    return FileResponse(os.path.join(jobs.order_dir(oid), "tactile.pdf"), media_type="application/pdf",
-                        filename=f"tactile-graphics-{oid}.pdf")
+    name, media, ext = DOWNLOADS.get(fmt, DOWNLOADS["swell"])
+    path = os.path.join(jobs.order_dir(oid), name)
+    if not os.path.exists(path):
+        raise HTTPException(404, "That format isn't available for this order.")
+    suffix = "" if fmt == "swell" else f"-{fmt}"
+    return FileResponse(path, media_type=media, filename=f"tactile-graphics-{oid}{suffix}.{ext}")
 
 
 # ------------------------------------------------------------------ page packs

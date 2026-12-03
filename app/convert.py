@@ -405,12 +405,21 @@ class Layout:
                 k.y += LINE_PITCH
         self.pages = out
 
-    def render(self, pdf_path):
+    def render(self, pdf_path, extra=True):
+        """Swell-paper PDF at pdf_path; with extra, also <name>-viewplus.pdf and <name>-lines.pdf."""
         self._move_long_keys()
-        c = canvas.Canvas(pdf_path, pagesize=(PAGE_W*mm, PAGE_H*mm))
-        for p in self.pages:
-            p.draw(c)
-        c.save()
+        modes = [("swell", pdf_path)]
+        if extra:
+            base = pdf_path[:-4]
+            modes += [("viewplus", base + "-viewplus.pdf"), ("lines", base + "-lines.pdf")]
+        for mode, path in modes:
+            c = canvas.Canvas(path, pagesize=(PAGE_W*mm, PAGE_H*mm))
+            for p in self.pages:
+                p.draw(c, mode)
+            c.save()
+        if extra:
+            from app import formats
+            formats.fix_viewplus_pdf(base + "-viewplus.pdf")
 
 
 def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
@@ -431,7 +440,9 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
             lay.add_figure(it)
     lay.render(pdf_path)
     qa = [p.qa() for p in lay.pages]
+    from app import formats
     return {"pages": len(lay.pages), "qa": qa, "notes": lay.notes,
+            "brf": [formats.brf_page(p.runs) for p in lay.pages],
             "min_clearance_mm": min([q["min_clearance_mm"] for q in qa if q["min_clearance_mm"] is not None], default=None)}
 
 
