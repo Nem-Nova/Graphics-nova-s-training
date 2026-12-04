@@ -508,9 +508,9 @@ def test_crowded_labels_never_dropped():
     from engine.tactile import Page
     p = Page("t")
     # a dense cluster: 24 labels all anchored within a 20 mm square
-    for i in range(24):
+    for i in range(30):
         try:
-            p.label(f"label {i}", 100 + (i % 5) * 4, 120 + (i // 5) * 4)
+            p.label(f"label {i}", 100 + (i % 6) * 4, 120 + (i // 6) * 4)
         except RuntimeError:
             raise AssertionError(f"label {i} was dropped")
     assert len(p.key) == len(set(l for l, _ in p.key))      # no orphan or duplicate key letters

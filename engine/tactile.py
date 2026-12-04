@@ -146,7 +146,9 @@ class Page:
                     self.place_text(cells, x, y)
                 return True
         # fallback: key letter near the anchor, full text listed in the key
-        letter = "abcdefghijklmnopqrstuvwxyz"[len(self.key) % 26]
+        k = len(self.key)
+        abc = "abcdefghijklmnopqrstuvwxyz"
+        letter = abc[k] if k < 26 else abc[k // 26 - 1] + abc[k % 26]     # a..z, then aa, ab, ...
         kcells = self.tr(letter)                 # a lone letter gets a grade 1 indicator
         kw, kh = braille_size(kcells)
         for dist in (5, 7, 9, 12, 15, 19):       # right next to the anchor, no leader needed
