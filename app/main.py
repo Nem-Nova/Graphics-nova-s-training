@@ -298,8 +298,19 @@ def healthz():
     except OSError:
         version = "unknown"
     st = mailer.relay_status()
+    h = hardening_summary()
     return {"ok": True, "version": version, "email_relay": bool(st.get("paired")),
-            "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0)}
+            "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0),
+            "server_hardening": ({"version": h.get("version"), "failed_steps": h.get("failed", []),
+                                  "ports_closed": h.get("now_blocked", [])} if h else "not run yet")}
+
+
+def hardening_summary() -> dict:
+    """Written by deploy/harden.sh (run once as root by the updater)."""
+    try:
+        return json.load(open(os.path.join(config.DATA_DIR, "hardening.json")))
+    except (OSError, ValueError):
+        return {}
 
 
 @app.get("/privacy", response_class=HTMLResponse)
@@ -797,7 +808,7 @@ def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
     cost = lambda i, o: (i * config.AI_PRICE_IN + o * config.AI_PRICE_OUT) / 1e6
     ai_cost = {"total": cost(t["i"], t["o"]), "last30": cost(t["i30"], t["o30"]),
                "per_page": cost(t["i"], t["o"]) / t["p"] if t["p"] else 0}
-    return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg,
+    return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg, hardening=hardening_summary(),
                 interest=interest, feedback=feedback, relay=mailer.relay_status(), ai_cost=ai_cost,
                 status_text=STATUS_TEXT)
 

@@ -100,3 +100,21 @@ twice. After each update it writes `VERSION`; https://graphics.novastraining.com
 2. Remove TEST_EMAIL from `/etc/nova-graphics.env` and restart.
 3. One real $6 order, then refund it in PayPal.
 4. Add the page to the novastraining.com menu and Services page; submit to Google Search Console.
+
+
+## Security (December 2026)
+- **Updates no longer run as root.** The 5-minute updater is a fixed copy at `/usr/local/sbin/nova-graphics-update`.
+  It installs and tests new code as the repo owner and only restarts the service as root. Changing the updater, the
+  firewall or anything else root-level now needs someone on the server (`sudo bash /opt/nova-graphics/deploy/harden.sh`
+  re-runs the hardening; `sudo install -m 700 deploy/update.sh /usr/local/sbin/nova-graphics-update` refreshes the updater).
+- **Server hardening** (`deploy/harden.sh`, run once): firewall allows only SSH, web (80, 443); fail2ban bans repeated
+  SSH failures and repeated admin password failures; security updates install automatically (no automatic reboot);
+  kernel network hardening; journal capped at 30 days; nginx rate limits and query-free logs for this site; the
+  order site runs in a systemd sandbox that can only write its data folder. Full report: `/root/hardening-report.txt`.
+  Summary: the admin page and https://graphics.novastraining.com/healthz.
+- **App protections**: strict browser security headers, cross-site form posts refused, admin lockout (8 tries / 15 min
+  plus fail2ban), guessing limits on order links and pack codes, upload burst limits, private pages not cached or
+  indexed, order keys stripped from logs, test mode only with the secret test key (`TEST_KEY_HASH`).
+- **Personal data** is deleted on the schedule in `app/retention.py`, which the privacy page (/privacy) promises.
+  Change both together.
+- **If you're locked out by fail2ban**: wait an hour, or from the Linode web console: `sudo fail2ban-client unban --all`.

@@ -18,6 +18,18 @@
   <li>Different people who chose it: {{ interest.get('mail_people', 0) }}</li>
   <li>Messages asking for it: {{ interest.get('mail_feedback', 0) }}</li>
 </ul>
+<h2>Server security</h2>
+{% if hardening %}
+<ul>
+  <li>Hardening version {{ hardening.version }}, run {{ hardening.when|datefmt }}.</li>
+  <li>Steps that worked: {{ hardening.ok|join(', ') or 'none' }}.</li>
+  <li>Steps that failed: {{ hardening.failed|join(', ') or 'none' }}.</li>
+  <li>Public ports closed by the firewall: {{ hardening.now_blocked|join(', ') or 'none' }}.</li>
+  <li>SSH passwords: {{ 'still allowed (switch to keys; see the runbook)' if hardening.ssh_passwords_allowed else 'off (keys only)' }}.</li>
+  <li>Reboot needed for updates: {{ 'yes' if hardening.reboot_needed else 'no' }}.</li>
+</ul>
+{% else %}<p>Server hardening hasn't run yet.</p>{% endif %}
+
 <p>Emailing messages to info@novastraining.com: {{ 'working' if relay.paired else 'not working yet (' ~ relay.detail ~ '). Messages are still saved here.' }} Emails waiting to go out: {{ relay.pending }}.</p>
 {% if feedback %}
 <table>
