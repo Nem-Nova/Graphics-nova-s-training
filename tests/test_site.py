@@ -529,3 +529,15 @@ def test_free_proof_limits(site, monkeypatch):
     r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="new@x.org")
     assert r.status_code == 400 and "very busy" in r.text
     assert any("daily page cap" in m["subject"] for m in db.all_("SELECT subject FROM outbox"))
+
+
+def test_odd_file_names_are_read_by_contents(site):
+    client, jobs, calls, db = site
+    data = open(os.path.join(FIX, "pythag_scan.jpg"), "rb").read()
+    for name, ctype in [("photo.jfif", "image/jpeg"), ("scan.img", "application/octet-stream"), ("IMG_0001", "")]:
+        r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+                        files=[("files", (name, data, ctype))], follow_redirects=False)
+        assert r.status_code == 303, name
+    r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+                    files=[("files", ("notes.txt", b"hello", "text/plain"))], follow_redirects=False)
+    assert r.status_code == 400

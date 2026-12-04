@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
 security = HTTPBasic()
 
-ALLOWED = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf", ".gif"}
+ALLOWED = {".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf", ".gif"}
 MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic",
             "image/heif": ".heif", "image/gif": ".gif", "image/bmp": ".bmp", "image/tiff": ".tif",
             "application/pdf": ".pdf"}   # phones sometimes send camera/photo-library files without an extension
@@ -271,16 +271,18 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
     for f in files:
         if not f.filename:
             continue
+        data = f.file.read()
         ext = os.path.splitext((f.filename or "").lower())[1]
         if ext not in ALLOWED:
             ext = MIME_EXT.get((f.content_type or "").split(";")[0].strip().lower(), ext)
         if ext not in ALLOWED:
+            ext = sniff_ext(data) or ext                # trust the contents, not the file name
+        if ext not in ALLOWED:
             raise ValueError(f"{f.filename}: please upload a picture (JPG, PNG, HEIC) or a PDF.")
-        data = f.file.read()
         total += len(data)
         if total > config.MAX_UPLOAD_MB * 1024 * 1024:
             raise ValueError(f"Uploads are limited to {config.MAX_UPLOAD_MB} MB per order.")
-        if ext == ".pdf":
+        if ext == ".pdf" or data[:5] == b"%PDF-":
             import pymupdf
             doc = pymupdf.open(stream=data, filetype="pdf")
             for pg in doc:
@@ -306,6 +308,19 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
             raise ValueError(f"{f.filename}: this file couldn't be read as a picture.")
         img.save(os.path.join(d, f"src-{n:02d}.png"))
     return n
+
+
+def sniff_ext(data: bytes) -> str:
+    if data[:5] == b"%PDF-":
+        return ".pdf"
+    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc"):
+        return ".heic"
+    try:
+        from PIL import Image
+        Image.open(io.BytesIO(data)).verify()
+        return ".png"                     # any raster PIL can read goes through normalise_picture
+    except Exception:
+        return ""
 
 
 _cap_alerted = {"day": ""}
