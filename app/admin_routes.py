@@ -61,6 +61,17 @@ def order_mailto(o) -> str:
     return mailto(o["email"], subject, body + "\nNova's Training")
 
 
+class SafeCSV:
+    """csv.writer that stops spreadsheet programs running customer text as a formula (=, +, -, @ at the start)."""
+    def __init__(self, out):
+        import csv
+        self.w = csv.writer(out)
+
+    def writerow(self, row):
+        self.w.writerow([("'" + c) if isinstance(c, str) and c[:1] in ("=", "+", "-", "@", "\t", "\r") else c
+                         for c in row])
+
+
 def cents(text: str) -> int | None:
     """'12.50' or '$12.50' -> 1250; blank -> None; anything else -> -1."""
     t = (text or "").strip().replace("$", "").replace(",", "")
@@ -223,7 +234,7 @@ def orders_csv(request: Request):
     from fastapi.responses import Response
     sql, args = order_query(_filters(request, ORDER_FILTERS))
     out = io.StringIO()
-    w = csv.writer(out)
+    w = SafeCSV(out)
     w.writerow(["order", "placed", "status", "email", "name", "pages_uploaded", "pages_converted", "price",
                 "discount_code", "discount", "total", "paid_by", "pack_code", "paid_at", "refunded"])
     for o in db.all_(sql, *args):
@@ -298,6 +309,15 @@ def order_detail(request: Request, oid: str, msg: str = "", err: str = ""):
 
 def can_instruct(o) -> bool:
     return o["status"] in INSTRUCTABLE and not o.get("files_deleted") and os.path.isdir(jobs.order_dir(o["id"]))
+
+
+@router.get("/order/{oid}/state")
+def order_state(oid: str):
+    o = db.one("SELECT status FROM orders WHERE id=?", oid)
+    if not o:
+        raise HTTPException(404)
+    return {"status": o["status"], "working": o["status"] in ("queued", "processing", "revising"),
+            "messages": db.one("SELECT COUNT(*) n FROM order_messages WHERE oid=?", oid)["n"]}
 
 
 @router.get("/order/{oid}/conversation", response_class=HTMLResponse)
@@ -566,7 +586,7 @@ def packs_csv(request: Request):
     from fastapi.responses import Response
     sql, args = pack_query(_filters(request, PACK_FILTERS))
     out = io.StringIO()
-    w = csv.writer(out)
+    w = SafeCSV(out)
     w.writerow(["code", "email", "pages_left", "pages_total", "status", "source", "created", "note"])
     for p in db.all_(sql, *args):
         w.writerow([p["code"], p["email"], p["pages_left"], p["pages_total"], p["status"], p["source"],
@@ -777,6 +797,8 @@ def discount_create(code: str = Form(""), kind: str = Form("percent"), value: st
                 hour=23, minute=59, tzinfo=ZoneInfo("America/New_York")).timestamp()
         except ValueError:
             return back("/admin/discounts", err="Enter the end date as year-month-day, like 2027-01-31.")
+        if exp < time.time():
+            return back("/admin/discounts", err="That end date has already passed. Pick a later date.")
     db.run("INSERT INTO discounts(code, kind, value, max_uses, uses, expires, active, note, created) "
            "VALUES(?,?,?,?,0,?,1,?,?)", code, kind, val, uses, exp, note.strip()[:300], time.time())
     admin_log("discount", code, "created", discounts.describe(discounts.get(code)))
@@ -838,7 +860,7 @@ def feedback_csv(request: Request):
     from fastapi.responses import Response
     sql, args = feedback_query(_filters(request, FEEDBACK_FILTERS))
     out = io.StringIO()
-    w = csv.writer(out)
+    w = SafeCSV(out)
     w.writerow(["date", "email", "message", "read"])
     for x in db.all_(sql, *args):
         w.writerow([time.strftime("%Y-%m-%d %H:%M", time.localtime(x["created"])), x["email"] or "", x["message"] or "",

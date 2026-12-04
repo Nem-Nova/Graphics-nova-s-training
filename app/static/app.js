@@ -86,3 +86,35 @@ document.addEventListener("DOMContentLoaded", () => {
     li.addEventListener("mouseleave", () => { if (window.matchMedia("(hover: hover) and (min-width: 961px)").matches) set(false); });
   });
 });
+
+
+// Admin: announce when Claude's reply is ready instead of making the admin keep refreshing
+(function () {
+  var waits = document.querySelectorAll('[data-claude-wait]');
+  Array.prototype.forEach.call(waits, function (el) {
+    var oid = el.getAttribute('data-claude-wait');
+    var box = document.getElementById('claude-ready-' + oid);
+    var tries = 0;
+    function check() {
+      tries += 1;
+      fetch('/admin/order/' + oid + '/state', {credentials: 'same-origin', cache: 'no-store'})
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (s) {
+          if (s && !s.working) {
+            var url = location.pathname + '#claude';
+            el.textContent = 'Claude has finished.';
+            box.innerHTML = '';
+            var a = document.createElement('a');
+            a.href = url;
+            a.textContent = "Claude's reply is ready. Show it";
+            a.addEventListener('click', function (e) { e.preventDefault(); location.replace(url); location.reload(); });
+            box.appendChild(a);
+          } else if (tries < 90) {
+            setTimeout(check, 8000);
+          }
+        })
+        .catch(function () { if (tries < 90) setTimeout(check, 15000); });
+    }
+    setTimeout(check, 8000);
+  });
+})();

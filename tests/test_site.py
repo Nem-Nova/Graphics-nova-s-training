@@ -1236,3 +1236,16 @@ def test_admin_guards_found_in_live_testing(site):
     _admin_post(client, A, action="delete_files", confirm="1")
     assert "no%20email" in _admin_post(client, A, action="resend").headers["location"]
     assert "deleted" in _admin_post(client, A, action="instruct", instruction="x").headers["location"]
+
+
+def test_csv_formulas_neutralised_and_past_discount_dates(site):
+    client, jobs, calls, db = site
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="x@school.org"))
+    jobs.process(oid)
+    db.run("UPDATE orders SET name='=HYPERLINK(\"http://evil\")' WHERE id=?", oid)
+    csv_text = client.get("/admin/orders.csv", auth=("nem", "testpass")).text
+    assert "'=HYPERLINK" in csv_text
+    r = _admin_post(client, "/admin/discounts/create", code="OLDONE", kind="percent", value="10", expires="2020-01-01")
+    assert "passed" in r.headers["location"] and not db.one("SELECT code FROM discounts WHERE code='OLDONE'")
+    st = client.get(f"/admin/order/{oid}/state", auth=("nem", "testpass")).json()
+    assert st["working"] is False and st["messages"] >= 2

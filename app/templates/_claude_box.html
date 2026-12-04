@@ -17,7 +17,8 @@
 {% endif %}
 
 {% if o.status in ('queued', 'processing', 'revising') %}
-<p class="status" role="status">Claude is working on this order now. Refresh in a minute or two to see the reply.</p>
+<p class="status" data-claude-wait="{{ o.id }}">Claude is working on this order now. This page will tell you when the reply is ready (or refresh in a minute or two).</p>
+<div role="status" aria-live="polite" id="claude-ready-{{ o.id }}"></div>
 {% elif can_instruct %}
 <form method="post" action="/admin/order/{{ o.id }}/action" class="claude-box">
   <input type="hidden" name="action" value="instruct">
