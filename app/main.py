@@ -626,7 +626,8 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         return page(request, "mailed.html", mi_email=email.strip(), mi_message=purpose.strip())
     errors = []
     if not EMAIL_RE.match(email.strip()):
-        errors.append(("email", "Enter your email address so we can send your proof link."))
+        errors.append(("email", "Enter your email address so we can send your proof link." if not email.strip() else
+                       "That email address doesn't look complete. Check it has an @ and an ending like .com or .org."))
     if code not in TEXT_NAMES:
         errors.append(("code", "Choose a braille code."))
     if math_code not in MATH_NAMES:
@@ -957,7 +958,8 @@ def buy_pack(request: Request, pack: str = Form(""), email: str = Form("")):
     if pack not in config.PACKS:
         errors.append(("pack", "Choose a page pack."))
     if not EMAIL_RE.match(email.strip()):
-        errors.append(("email", "Enter your email address so we can send your pack code."))
+        errors.append(("email", "Enter your email address so we can send your pack code." if not email.strip() else
+                       "That email address doesn't look complete. Check it has an @ and an ending like .com or .org."))
     if errors:
         return page(request, "packs.html", status=400, packs=config.PACKS, msg="", errors=errors,
                     form={"pack": pack, "email": email})

@@ -106,7 +106,7 @@ def test_validation_errors(site):
     r = client.post("/order", data={"email": "nope"}, follow_redirects=False)
     assert r.status_code == 400
     assert 'role="alert"' in r.text and 'id="error-summary"' in r.text
-    assert "Enter your email" in r.text and "Choose at least one" in r.text and "Confirm you have the right" in r.text
+    assert "doesn&#39;t look complete" in r.text and "Choose at least one" in r.text and "Confirm you have the right" in r.text
     assert 'aria-invalid="true"' in r.text
 
 
