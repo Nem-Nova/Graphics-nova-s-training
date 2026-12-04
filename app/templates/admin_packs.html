@@ -12,17 +12,51 @@
   <button type="submit">Create pack</button>
 </form>
 
-<h2>Find packs</h2>
+<h2>Filter</h2>
 <form method="get" action="/admin/packs" class="filters">
-  <label for="f-q">Search code, email or note</label><input type="text" id="f-q" name="q" value="{{ q }}">
-  <div class="choice"><input type="checkbox" id="f-all" name="show" value="all"{{ ' checked' if show == 'all' }}><label for="f-all">Include used up, deactivated, refunded and deleted packs</label></div>
+  <label for="f-code">Pack code</label><input type="text" id="f-code" name="code" value="{{ f.code }}">
+  <label for="f-customer">Customer email</label><input type="text" id="f-customer" name="customer" value="{{ f.customer }}">
+  <label for="f-state">Show</label>
+  <select id="f-state" name="state">
+    {% for v, label in [('active','Active packs'), ('used_up','Active but used up'), ('inactive','Deactivated'), ('refunded','Refunded'), ('deleted','Deleted'), ('pending','Started but not paid'), ('all','All packs')] %}
+    <option value="{{ v }}"{{ ' selected' if (f.state or 'active') == v }}>{{ label }}</option>{% endfor %}
+  </select>
+  <label for="f-source">Made by</label>
+  <select id="f-source" name="source"><option value="">Anyone</option><option value="paypal"{{ ' selected' if f.source == 'paypal' }}>Bought on the site</option><option value="admin"{{ ' selected' if f.source == 'admin' }}>Created by you</option></select>
+  <label for="f-note">Note contains</label><input type="text" id="f-note" name="note" value="{{ f.note }}">
   <button type="submit">Show packs</button>
+  <a href="/admin/packs">Clear filters</a>
 </form>
-<table>
-<caption>{{ packs|length }} pack{{ 's' if packs|length != 1 }}, newest first</caption>
-<thead><tr><th scope="col">Code</th><th scope="col">Customer</th><th scope="col">Pages left</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
-<tbody>
-{% for p in packs %}<tr><th scope="row"><a href="/admin/pack/{{ p.code }}">{{ p.code }}</a></th><td>{{ p.email or 'removed' }}{% if p.email %} (<a href="{{ mailto_for(p) }}">email<span class="vh"> {{ p.email }}</span></a>){% endif %}</td><td>{{ p.pages_left }} of {{ p.pages_total }}</td><td>{{ p.status }}</td><td>{{ p.source }}</td><td>{{ p.note or '' }}</td></tr>
-{% else %}<tr><td colspan="6">No packs match.</td></tr>{% endfor %}
-</tbody></table>
+<p><a href="/admin/packs.csv{{ '?' ~ qs if qs }}">Download these packs as a spreadsheet (CSV)</a></p>
+
+<h2>{{ packs|length }} pack{{ 's' if packs|length != 1 }}</h2>
+<form method="post" action="/admin/packs/bulk">
+  {% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <fieldset>
+    <legend>Do something with the selected packs</legend>
+    <div class="choice"><input type="checkbox" id="b-all" name="all_listed" value="1"><label for="b-all">Use every pack listed on this page ({{ packs|length }}), instead of the ones I tick</label></div>
+    <label for="b-action">Action</label>
+    <select id="b-action" name="bulk_action">
+      <option value="">Choose an action</option>
+      <option value="add_pages">Add the number of pages below to each</option>
+      <option value="set_pages">Set pages left to the number below</option>
+      <option value="deactivate">Deactivate</option>
+      <option value="reactivate">Reactivate</option>
+      <option value="resend">Email each customer their code</option>
+      <option value="delete">Delete</option>
+    </select>
+    <label for="b-pages">Number of pages (for add or set)</label><input type="number" id="b-pages" name="pages" min="0" max="10000">
+    <label for="b-note">Reason (saved in each pack's history)</label><input type="text" id="b-note" name="note">
+    <div class="choice"><input type="checkbox" id="b-confirm" name="confirm" value="1"><label for="b-confirm">Yes, I'm sure (needed to delete)</label></div>
+    <button type="submit">Apply to selected packs</button>
+  </fieldset>
+  <table>
+  <caption>Packs, newest first. Tick the ones to change, then use the form above.</caption>
+  <thead><tr><th scope="col">Select</th><th scope="col">Code</th><th scope="col">Customer</th><th scope="col">Pages left</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
+  <tbody>
+  {% for p in packs %}<tr><td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Select pack {{ p.code }}"></td>
+  <th scope="row"><a href="/admin/pack/{{ p.code }}">{{ p.code }}</a></th><td>{{ p.email or 'removed' }}{% if p.email %} (<a href="{{ mailto_for(p) }}">email<span class="vh"> {{ p.email }}</span></a>){% endif %}</td><td>{{ p.pages_left }} of {{ p.pages_total }}</td><td>{{ p.status }}</td><td>{{ p.source }}</td><td>{{ p.note or '' }}</td></tr>
+  {% else %}<tr><td colspan="7">No packs match.</td></tr>{% endfor %}
+  </tbody></table>
+</form>
 {% endblock %}

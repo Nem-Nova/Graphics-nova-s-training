@@ -131,18 +131,121 @@ def overview(request: Request, msg: str = "", err: str = ""):
 
 
 # ------------------------------------------------------------------ orders
-@router.get("/orders", response_class=HTMLResponse)
-def orders_page(request: Request, status: str = "", q: str = ""):
+PAID_VIA = ("paypal", "pack", "admin", "discount")
+ORDER_FILTERS = ("oid", "customer", "status", "paid_via", "code", "date_from", "date_to", "sort")
+
+
+def _day(text: str, end: bool = False):
+    """'2026-12-04' -> timestamp at the start (or end) of that day in Eastern time; None if blank or invalid."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        d = datetime.strptime((text or "").strip(), "%Y-%m-%d").replace(tzinfo=ZoneInfo("America/New_York"))
+    except ValueError:
+        return None
+    return d.timestamp() + (86399 if end else 0)
+
+
+def order_query(f: dict) -> tuple[str, list]:
     sql, args = "SELECT * FROM orders WHERE 1=1", []
-    if status:
-        sql += " AND status=?"; args.append(status)
-    if q.strip():
-        like = f"%{q.strip()}%"
-        sql += " AND (id LIKE ? OR email LIKE ? OR name LIKE ? OR pack_code LIKE ? OR discount_code LIKE ?)"
-        args += [like] * 5
-    orders = db.all_(sql + " ORDER BY created DESC LIMIT 500", *args)
-    return page(request, "admin_orders.html", orders=orders, sel_status=status, q=q, statuses=sorted(STATUS_TEXT),
-                final=discounts.final_cents)
+    if f.get("oid", "").strip():
+        sql += " AND id LIKE ?"; args.append(f"%{f['oid'].strip().lower()}%")
+    if f.get("customer", "").strip():
+        sql += " AND (email LIKE ? OR name LIKE ?)"; args += [f"%{f['customer'].strip()}%"] * 2
+    if f.get("status"):
+        sql += " AND status=?"; args.append(f["status"])
+    if f.get("paid_via") == "none":
+        sql += " AND (paid_via IS NULL OR paid_via='')"
+    elif f.get("paid_via") in PAID_VIA:
+        sql += " AND paid_via=?"; args.append(f["paid_via"])
+    if f.get("code", "").strip():
+        sql += " AND (pack_code LIKE ? OR discount_code LIKE ?)"; args += [f"%{f['code'].strip().upper()}%"] * 2
+    if _day(f.get("date_from", "")):
+        sql += " AND created >= ?"; args.append(_day(f["date_from"]))
+    if _day(f.get("date_to", ""), end=True):
+        sql += " AND created <= ?"; args.append(_day(f["date_to"], end=True))
+    sql += " ORDER BY created " + ("ASC" if f.get("sort") == "oldest" else "DESC")
+    return sql, args
+
+
+def _filters(request: Request, keys) -> dict:
+    return {k: request.query_params.get(k, "") for k in keys}
+
+
+def _qs(f: dict) -> str:
+    from urllib.parse import urlencode
+    return urlencode({k: v for k, v in f.items() if v})
+
+
+@router.get("/orders", response_class=HTMLResponse)
+def orders_page(request: Request, msg: str = "", err: str = ""):
+    f = _filters(request, ORDER_FILTERS)
+    if request.query_params.get("q") and not f["customer"]:           # older links
+        f["customer"] = request.query_params["q"]
+    sql, args = order_query(f)
+    orders = db.all_(sql + " LIMIT 500", *args)
+    return page(request, "admin_orders.html", orders=orders, f=f, qs=_qs(f), msg=msg, err=err,
+                statuses=sorted(STATUS_TEXT), paid_vias=PAID_VIA, settable=SETTABLE, final=discounts.final_cents)
+
+
+@router.get("/orders.csv")
+def orders_csv(request: Request):
+    import csv, io
+    from fastapi.responses import Response
+    sql, args = order_query(_filters(request, ORDER_FILTERS))
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["order", "placed", "status", "email", "name", "pages_uploaded", "pages_converted", "price",
+                "discount_code", "discount", "total", "paid_by", "pack_code", "paid_at", "refunded"])
+    for o in db.all_(sql, *args):
+        when = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else ""
+        w.writerow([o["id"], when(o["created"]), o["status"], o["email"], o["name"] or "", o["source_pages"],
+                    o["workable_pages"], f"{(o['price_cents'] or 0)/100:.2f}", o.get("discount_code") or "",
+                    f"{discounts.order_discount(o)/100:.2f}", f"{discounts.final_cents(o)/100:.2f}", o["paid_via"] or "",
+                    o["pack_code"] or "", when(o["paid_at"]), f"{(o.get('refunded_cents') or 0)/100:.2f}"])
+    return Response(out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="orders.csv"'})
+
+
+BULK_ORDER = {"set_status": "change status", "mark_paid": "mark paid", "cancel": "cancel", "resend": "send link",
+              "retry": "convert again", "delete_files": "delete files and details"}
+
+
+@router.post("/orders/bulk")
+async def orders_bulk(request: Request):
+    form = await request.form()
+    action, f = form.get("bulk_action", ""), {k: form.get(k, "") for k in ORDER_FILTERS}
+    url = "/admin/orders" + (f"?{_qs(f)}" if _qs(f) else "")
+    if action not in BULK_ORDER:
+        return back(url, err="Choose what to do with the selected orders.")
+    if form.get("all_listed"):
+        sql, args = order_query(f)
+        ids = [o["id"] for o in db.all_(sql + " LIMIT 500", *args)]
+    else:
+        ids = [i for i in form.getlist("ids") if re.fullmatch(r"[0-9a-f]{4,16}", i)]
+    if not ids:
+        return back(url, err="Select at least one order, or tick \"every order listed\".")
+    if action in ("mark_paid", "cancel", "delete_files") and not form.get("confirm"):
+        return back(url, err=f"Tick the box to confirm: {BULK_ORDER[action]} for {len(ids)} order(s).")
+    done, skipped = 0, []
+    for oid in ids:
+        # bulk cancel never cancels a paid order (refund those one by one); bulk delete needs the tick passed on
+        r = order_action(oid, action=action, confirm=form.get("confirm", "") if action == "delete_files" else "",
+                         amount="", note=form.get("note", ""),
+                         status=form.get("status", ""), notify=form.get("notify", ""), pages="")
+        problem = _err_of(r)
+        if problem:
+            skipped.append(f"{oid} ({problem})")
+        else:
+            done += 1
+    msg = f"{BULK_ORDER[action].capitalize()}: done for {done} order(s)."
+    return back(url, msg, ("Skipped " + "; ".join(skipped[:10]) + (" and more" if len(skipped) > 10 else "")) if skipped else "")
+
+
+def _err_of(resp) -> str:
+    """The error message a single action redirected with ('' if it worked)."""
+    from urllib.parse import parse_qs, urlsplit
+    return (parse_qs(urlsplit(resp.headers.get("location", "")).query).get("err") or [""])[0]
 
 
 @router.get("/order/{oid}", response_class=HTMLResponse)
@@ -296,19 +399,94 @@ def order_retry(oid: str):
 
 
 # ------------------------------------------------------------------ packs
-@router.get("/packs", response_class=HTMLResponse)
-def packs_page(request: Request, q: str = "", show: str = "active", msg: str = "", err: str = ""):
+PACK_FILTERS = ("code", "customer", "state", "source", "note")
+
+
+def pack_query(f: dict) -> tuple[str, list]:
     sql, args = "SELECT * FROM packs WHERE 1=1", []
-    if show != "all":
-        sql += " AND status='active'"
-    if q.strip():
-        sql += " AND (code LIKE ? OR email LIKE ? OR note LIKE ?)"
-        args += [f"%{q.strip()}%"] * 3
-    packs = db.all_(sql + " ORDER BY created DESC LIMIT 500", *args)
-    return page(request, "admin_packs.html", packs=packs, q=q, show=show, msg=msg, err=err,
-                mailto_for=lambda p: mailto(p["email"], f"Your Nova's Training page pack {p['code']}",
-                                            f"Hi,\n\n\n\nYour pack code: {p['code']}\nBalance: "
-                                            f"{config.PUBLIC_URL}/packs/balance\n\nNem\nNova's Training"))
+    st = f.get("state") or "active"
+    if st == "used_up":
+        sql += " AND status='active' AND pages_left <= 0"
+    elif st != "all":
+        sql += " AND status=?"; args.append(st)
+    for key, col in (("code", "code"), ("note", "note")):
+        if f.get(key, "").strip():
+            sql += f" AND {col} LIKE ?"; args.append(f"%{f[key].strip()}%")
+    if f.get("customer", "").strip():
+        sql += " AND email LIKE ?"; args.append(f"%{f['customer'].strip()}%")
+    if f.get("source") in ("admin", "paypal"):
+        sql += " AND source=?"; args.append(f["source"])
+    return sql + " ORDER BY created DESC", args
+
+
+def pack_mailto(p) -> str:
+    return mailto(p["email"], f"Your Nova's Training page pack {p['code']}",
+                  f"Hi,\n\n\n\nYour pack code: {p['code']}\nBalance: {config.PUBLIC_URL}/packs/balance\n\nNem\nNova's Training")
+
+
+@router.get("/packs", response_class=HTMLResponse)
+def packs_page(request: Request, msg: str = "", err: str = ""):
+    f = _filters(request, PACK_FILTERS)
+    if request.query_params.get("q") and not f["customer"]:
+        f["customer"] = request.query_params["q"]
+    if request.query_params.get("show") == "all" and not f["state"]:
+        f["state"] = "all"
+    sql, args = pack_query(f)
+    return page(request, "admin_packs.html", packs=db.all_(sql + " LIMIT 500", *args), f=f, qs=_qs(f),
+                msg=msg, err=err, mailto_for=pack_mailto)
+
+
+@router.get("/packs.csv")
+def packs_csv(request: Request):
+    import csv, io
+    from fastapi.responses import Response
+    sql, args = pack_query(_filters(request, PACK_FILTERS))
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["code", "email", "pages_left", "pages_total", "status", "source", "created", "note"])
+    for p in db.all_(sql, *args):
+        w.writerow([p["code"], p["email"], p["pages_left"], p["pages_total"], p["status"], p["source"],
+                    time.strftime("%Y-%m-%d", time.localtime(p["created"] or 0)), p["note"] or ""])
+    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="packs.csv"'})
+
+
+@router.post("/packs/bulk")
+async def packs_bulk(request: Request):
+    form = await request.form()
+    action, f = form.get("bulk_action", ""), {k: form.get(k, "") for k in PACK_FILTERS}
+    url = "/admin/packs" + (f"?{_qs(f)}" if _qs(f) else "")
+    names = {"deactivate": "deactivate", "reactivate": "reactivate", "delete": "delete", "resend": "send code",
+             "add_pages": "add pages", "set_pages": "set pages left"}
+    if action not in names:
+        return back(url, err="Choose what to do with the selected packs.")
+    if form.get("all_listed"):
+        sql, args = pack_query(f)
+        codes = [p["code"] for p in db.all_(sql + " LIMIT 500", *args)]
+    else:
+        codes = [c for c in form.getlist("codes") if re.fullmatch(r"[A-Z0-9-]{4,30}", c)]
+    if not codes:
+        return back(url, err="Select at least one pack, or tick \"every pack listed\".")
+    n = form.get("pages", "").strip()
+    if action in ("add_pages", "set_pages") and (not n.isdigit() or int(n) > 10000):
+        return back(url, err="Enter a number of pages from 0 to 10000.")
+    if action == "delete" and not form.get("confirm"):
+        return back(url, err=f"Tick the box to confirm deleting {len(codes)} pack(s).")
+    done, skipped = 0, []
+    for code in codes:
+        p = db.one("SELECT * FROM packs WHERE code=?", code)
+        if not p:
+            continue
+        if action == "add_pages":
+            pages = str(p["pages_left"] + int(n)); act = "set_pages"
+        else:
+            pages, act = n, action
+        r = pack_action(code, action=act, confirm=form.get("confirm", ""), amount="", pages=pages,
+                        note=form.get("note", "") or (f"bulk: {names[action]}"), notify="")
+        problem = _err_of(r)
+        (skipped.append(f"{code} ({problem})") if problem else None)
+        done += 0 if problem else 1
+    return back(url, f"{names[action].capitalize()}: done for {done} pack(s).",
+                ("Skipped " + "; ".join(skipped[:10])) if skipped else "")
 
 
 def _create_pack(email: str, pages: int, note: str):
@@ -418,9 +596,34 @@ def pack_action(code: str, action: str = Form(""), confirm: str = Form(""), amou
 # ------------------------------------------------------------------ discount codes
 @router.get("/discounts", response_class=HTMLResponse)
 def discounts_page(request: Request, msg: str = "", err: str = ""):
+    f = _filters(request, ("state", "search"))
     rows = db.all_("SELECT * FROM discounts ORDER BY active DESC, created DESC")
-    return page(request, "admin_discounts.html", codes=rows, msg=msg, err=err, suggested=discounts.new_code(),
-                describe=discounts.describe, problem=discounts.problem)
+    st, q = f["state"], f["search"].strip().upper()
+    def keep(d):
+        if q and q not in d["code"] and q not in (d["note"] or "").upper():
+            return False
+        why = discounts.problem(d)
+        return {"": True, "usable": not why, "inactive": not d["active"],
+                "expired": "expired" in why, "used_up": "used up" in why}.get(st, True)
+    return page(request, "admin_discounts.html", codes=[d for d in rows if keep(d)], f=f, msg=msg, err=err,
+                suggested=discounts.new_code(), describe=discounts.describe, problem=discounts.problem)
+
+
+@router.post("/discounts/bulk")
+async def discounts_bulk(request: Request):
+    form = await request.form()
+    action, codes = form.get("bulk_action", ""), form.getlist("codes")
+    if action not in ("deactivate", "reactivate", "delete") or not codes:
+        return back("/admin/discounts", err="Tick at least one code and choose an action.")
+    done, skipped = 0, []
+    for code in codes:
+        if not discounts.get(code):
+            continue
+        problem = _err_of(discount_action(code, action=action))
+        (skipped.append(f"{code} ({problem})") if problem else None)
+        done += 0 if problem else 1
+    return back("/admin/discounts", f"{action.capitalize()}: done for {done} code(s).",
+                ("Skipped " + "; ".join(skipped)) if skipped else "")
 
 
 @router.post("/discounts/create")
@@ -477,13 +680,66 @@ def discount_action(code: str, action: str = Form("")):
 
 
 # ------------------------------------------------------------------ mailed-copy messages
+def feedback_query(f: dict) -> tuple[str, list]:
+    sql, args = "SELECT * FROM interest WHERE kind='mail_feedback'", []
+    if f.get("show") == "unread":
+        sql += " AND COALESCE(read,0)=0"
+    elif f.get("show") == "read":
+        sql += " AND COALESCE(read,0)=1"
+    if f.get("search", "").strip():
+        sql += " AND (message LIKE ? OR email LIKE ?)"; args += [f"%{f['search'].strip()}%"] * 2
+    if _day(f.get("date_from", "")):
+        sql += " AND created >= ?"; args.append(_day(f["date_from"]))
+    if _day(f.get("date_to", ""), end=True):
+        sql += " AND created <= ?"; args.append(_day(f["date_to"], end=True))
+    return sql + " ORDER BY created DESC", args
+
+
+FEEDBACK_FILTERS = ("show", "search", "date_from", "date_to")
+
+
 @router.get("/feedback", response_class=HTMLResponse)
-def feedback_page(request: Request, msg: str = ""):
-    rows = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 500")
-    return page(request, "admin_feedback.html", rows=rows, msg=msg,
-                reply=lambda f: mailto(f["email"], "Mailed tactile copies from Nova's Training",
-                                       f"Hi,\n\nThanks for asking about mailed tactile copies.\n\n\n\nNem\nNova's Training"
-                                       f"\n\n----- You wrote -----\n{f['message'] or ''}"))
+def feedback_page(request: Request, msg: str = "", err: str = ""):
+    f = _filters(request, FEEDBACK_FILTERS)
+    sql, args = feedback_query(f)
+    return page(request, "admin_feedback.html", rows=db.all_(sql + " LIMIT 500", *args), f=f, qs=_qs(f), msg=msg,
+                err=err, reply=lambda x: mailto(x["email"], "Mailed tactile copies from Nova's Training",
+                                                f"Hi,\n\nThanks for asking about mailed tactile copies.\n\n\n\nNem\n"
+                                                f"Nova's Training\n\n----- You wrote -----\n{x['message'] or ''}"))
+
+
+@router.get("/feedback.csv")
+def feedback_csv(request: Request):
+    import csv, io
+    from fastapi.responses import Response
+    sql, args = feedback_query(_filters(request, FEEDBACK_FILTERS))
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["date", "email", "message", "read"])
+    for x in db.all_(sql, *args):
+        w.writerow([time.strftime("%Y-%m-%d %H:%M", time.localtime(x["created"])), x["email"] or "", x["message"] or "",
+                    "yes" if x.get("read") else "no"])
+    return Response(out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="mailed-copy-messages.csv"'})
+
+
+@router.post("/feedback/bulk")
+async def feedback_bulk(request: Request):
+    form = await request.form()
+    action, f = form.get("bulk_action", ""), {k: form.get(k, "") for k in FEEDBACK_FILTERS}
+    url = "/admin/feedback" + (f"?{_qs(f)}" if _qs(f) else "")
+    if action not in ("read", "unread"):
+        return back(url, err="Choose mark read or mark unread.")
+    if form.get("all_listed"):
+        sql, args = feedback_query(f)
+        ids = [x["id"] for x in db.all_(sql + " LIMIT 500", *args)]
+    else:
+        ids = [int(i) for i in form.getlist("ids") if str(i).isdigit()]
+    if not ids:
+        return back(url, err="Select at least one message, or tick \"every message listed\".")
+    db.conn().executemany("UPDATE interest SET read=? WHERE id=? AND kind='mail_feedback'",
+                          [(1 if action == "read" else 0, i) for i in ids])
+    return back(url, f"Marked {len(ids)} message(s) {action}.")
 
 
 @router.post("/feedback/{fid}/read")

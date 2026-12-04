@@ -3,14 +3,36 @@
 {% block main %}
 <h1>Mailed-copy messages</h1>
 {% include "_admin_nav.html" %}
-<p>Messages from the "Mail me printed copies" form, newest first. Each one is also emailed to info@novastraining.com when it arrives.</p>
-{% if rows %}<form method="post" action="/admin/feedback/read-all"><button type="submit">Mark all read</button></form>{% endif %}
-{% for f in rows %}
-<h2>{{ 'New: ' if not f.read }}{{ f.created|datefmt }}, {{ f.email or 'no email given' }}</h2>
-<blockquote>{% for line in (f.message or '(no message)').split('\n') %}{{ line }}<br>{% endfor %}</blockquote>
-<p>{% if f.email %}<a href="{{ reply(f) }}">Reply to {{ f.email }}</a>{% endif %}</p>
-<form method="post" action="/admin/feedback/{{ f.id }}/read" class="inline">
-  {% if f.read %}<button type="submit" name="unread" value="1">Mark unread</button>{% else %}<button type="submit">Mark read</button>{% endif %}
+<p>Messages from the "Mail me printed copies" form. Each one is also emailed to info@novastraining.com when it arrives.</p>
+<form method="post" action="/admin/feedback/read-all"><button type="submit">Mark all messages read</button></form>
+<h2>Filter</h2>
+<form method="get" action="/admin/feedback" class="filters">
+  <label for="f-show">Show</label>
+  <select id="f-show" name="show">{% for v, label in [('', 'All messages'), ('unread', 'Unread only'), ('read', 'Read only')] %}<option value="{{ v }}"{{ ' selected' if f.show == v }}>{{ label }}</option>{% endfor %}</select>
+  <label for="f-search">Message or email contains</label><input type="text" id="f-search" name="search" value="{{ f.search }}">
+  <label for="f-from">On or after (year-month-day)</label><input type="text" id="f-from" name="date_from" value="{{ f.date_from }}">
+  <label for="f-to">On or before (year-month-day)</label><input type="text" id="f-to" name="date_to" value="{{ f.date_to }}">
+  <button type="submit">Show messages</button>
+  <a href="/admin/feedback">Clear filters</a>
 </form>
-{% else %}<p>No messages yet.</p>{% endfor %}
+<p><a href="/admin/feedback.csv{{ '?' ~ qs if qs }}">Download these messages as a spreadsheet (CSV)</a></p>
+
+<h2>{{ rows|length }} message{{ 's' if rows|length != 1 }}</h2>
+{% if rows %}
+<form method="post" action="/admin/feedback/bulk">
+  {% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <fieldset>
+    <legend>Mark messages</legend>
+    <div class="choice"><input type="checkbox" id="b-all" name="all_listed" value="1"><label for="b-all">Use every message listed ({{ rows|length }}), instead of the ones I tick</label></div>
+    <button type="submit" name="bulk_action" value="read">Mark selected read</button>
+    <button type="submit" name="bulk_action" value="unread">Mark selected unread</button>
+  </fieldset>
+  {% for x in rows %}
+  <h3>{{ 'New: ' if not x.read }}{{ x.created|datefmt }}, {{ x.email or 'no email given' }}</h3>
+  <div class="choice"><input type="checkbox" id="sel-{{ x.id }}" name="ids" value="{{ x.id }}"><label for="sel-{{ x.id }}">Select this message</label></div>
+  <blockquote>{% for line in (x.message or '(no message)').split('\n') %}{{ line }}<br>{% endfor %}</blockquote>
+  {% if x.email %}<p><a href="{{ reply(x) }}">Reply to {{ x.email }}</a></p>{% endif %}
+  {% endfor %}
+</form>
+{% else %}<p>No messages match.</p>{% endif %}
 {% endblock %}

@@ -927,3 +927,60 @@ def test_feedback_read_and_claude_cost_links(site):
     assert "New: " not in client.get("/admin/feedback", auth=("nem", "testpass")).text
     home = client.get("/admin", auth=("nem", "testpass")).text
     assert "https://platform.claude.com/cost" in home and "Server security" not in home
+
+
+def test_bulk_actions_and_filters(site):
+    client, jobs, calls, db = site
+    a = ("nem", "testpass")
+    made = []
+    for email in ("one@school.org", "two@school.org", "three@home.net"):
+        oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email=email))
+        jobs.process(oid)
+        made.append(oid)
+    # filters: customer, order number, date
+    html = client.get("/admin/orders?customer=school.org", auth=a).text
+    assert made[0] in html and made[1] in html and made[2] not in html
+    html = client.get(f"/admin/orders?oid={made[2][:6]}", auth=a).text
+    assert made[2] in html and made[0] not in html
+    assert made[0] not in client.get("/admin/orders?date_to=2020-01-01", auth=a).text
+    csv_text = client.get("/admin/orders.csv?customer=school.org", auth=a).text
+    assert csv_text.startswith("order,placed,status") and "one@school.org" in csv_text and "three@home.net" not in csv_text
+    # bulk change status on ticked orders
+    r = _admin_post(client, "/admin/orders/bulk", bulk_action="set_status", status="cancelled", ids=[made[0], made[1]])
+    assert "done for 2" in client.get(r.headers["location"], auth=a).text
+    assert [db.one("SELECT status FROM orders WHERE id=?", o)["status"] for o in made] == ["cancelled", "cancelled", "proof"]
+    # bulk mark paid needs the tick; then works on everything a filter lists
+    r = _admin_post(client, "/admin/orders/bulk", bulk_action="mark_paid", all_listed="1", customer="home.net")
+    assert "Tick the box" in client.get(r.headers["location"], auth=a).text
+    _admin_post(client, "/admin/orders/bulk", bulk_action="mark_paid", all_listed="1", customer="home.net", confirm="1")
+    assert db.one("SELECT status FROM orders WHERE id=?", made[2])["status"] == "paid"
+    # bulk cancel skips paid orders and says so
+    r = _admin_post(client, "/admin/orders/bulk", bulk_action="cancel", confirm="1", ids=made)
+    page = client.get(r.headers["location"], auth=a).text
+    assert "Skipped" in page and made[2] in page
+    assert db.one("SELECT status FROM orders WHERE id=?", made[2])["status"] == "paid"
+    # packs: add pages to several, then delete in bulk
+    for e in ("p1@x.org", "p2@x.org"):
+        _admin_post(client, "/admin/packs/create", email=e, pages="5")
+    codes = [p["code"] for p in db.all_("SELECT code FROM packs ORDER BY code")]
+    _admin_post(client, "/admin/packs/bulk", bulk_action="add_pages", pages="3", codes=codes)
+    assert [p["pages_left"] for p in db.all_("SELECT pages_left FROM packs")] == [8, 8]
+    assert "p1@x.org" in client.get("/admin/packs?customer=p1", auth=a).text
+    assert "p2@x.org" not in client.get("/admin/packs?customer=p1", auth=a).text
+    _admin_post(client, "/admin/packs/bulk", bulk_action="delete", all_listed="1", confirm="1")
+    assert {p["status"] for p in db.all_("SELECT status FROM packs")} == {"deleted"}
+    # discount codes: deactivate several at once, filter by state
+    for c in ("AAA1", "BBB2"):
+        _admin_post(client, "/admin/discounts/create", code=c, kind="percent", value="10")
+    _admin_post(client, "/admin/discounts/bulk", bulk_action="deactivate", codes=["AAA1", "BBB2"])
+    assert {d["active"] for d in db.all_("SELECT active FROM discounts")} == {0}
+    assert "AAA1" in client.get("/admin/discounts?state=inactive", auth=a).text
+    assert "AAA1" not in client.get("/admin/discounts?state=usable", auth=a).text
+    # messages: mark all listed read
+    for m in ("maps please", "graphs please"):
+        client.post("/mail-interest", data={"message": m}, headers={"origin": "https://graphics.test"})
+    assert "maps please" in client.get("/admin/feedback?search=maps", auth=a).text
+    assert "graphs please" not in client.get("/admin/feedback?search=maps", auth=a).text
+    _admin_post(client, "/admin/feedback/bulk", bulk_action="read", all_listed="1", show="unread")
+    assert db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback' AND read=0")["n"] == 0
+    assert "graphs please" in client.get("/admin/feedback.csv", auth=a).text

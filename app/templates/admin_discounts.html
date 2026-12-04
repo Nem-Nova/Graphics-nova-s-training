@@ -26,16 +26,32 @@
 </form>
 
 <h2>Your codes</h2>
-{% for d in codes %}
-<h3>{{ d.code }}: {{ describe(d) }}{{ '' if d.active else ' (deactivated)' }}</h3>
-<ul>
-  <li>Used {{ d.uses or 0 }} time{{ 's' if (d.uses or 0) != 1 }}{% if d.max_uses %} of {{ d.max_uses }}{% endif %}{% if d.expires %}; works through {{ d.expires|datefmt }}{% endif %}</li>
-  {% if d.note %}<li>Note: {{ d.note }}</li>{% endif %}
-  {% if problem(d) %}<li>Right now: {{ problem(d)|replace('That discount code ', 'it ') }}</li>{% endif %}
-</ul>
-<form method="post" action="/admin/discounts/{{ d.code }}/action" class="inline">
-  {% if d.active %}<button type="submit" name="action" value="deactivate">Deactivate {{ d.code }}</button>{% else %}<button type="submit" name="action" value="reactivate">Reactivate {{ d.code }}</button>{% endif %}
-  {% if not d.uses %}<button type="submit" name="action" value="delete">Delete {{ d.code }}</button>{% endif %}
+<form method="get" action="/admin/discounts" class="filters">
+  <label for="f-search">Code or note contains</label><input type="text" id="f-search" name="search" value="{{ f.search }}">
+  <label for="f-state">Show</label>
+  <select id="f-state" name="state">
+    {% for v, label in [('', 'All codes'), ('usable', 'Usable now'), ('inactive', 'Deactivated'), ('expired', 'Expired'), ('used_up', 'Used up')] %}
+    <option value="{{ v }}"{{ ' selected' if f.state == v }}>{{ label }}</option>{% endfor %}
+  </select>
+  <button type="submit">Show codes</button>
 </form>
-{% else %}<p>No discount codes yet.</p>{% endfor %}
+{% if codes %}
+<form method="post" action="/admin/discounts/bulk">
+  <fieldset>
+    <legend>Do something with the codes you tick below</legend>
+    <label for="b-action">Action</label>
+    <select id="b-action" name="bulk_action"><option value="">Choose an action</option><option value="deactivate">Deactivate</option><option value="reactivate">Reactivate</option><option value="delete">Delete (only codes never used)</option></select>
+    <button type="submit">Apply to ticked codes</button>
+  </fieldset>
+  {% for d in codes %}
+  <h3>{{ d.code }}: {{ describe(d) }}{{ '' if d.active else ' (deactivated)' }}</h3>
+  <div class="choice"><input type="checkbox" id="sel-{{ d.code }}" name="codes" value="{{ d.code }}"><label for="sel-{{ d.code }}">Select {{ d.code }}</label></div>
+  <ul>
+    <li>Used {{ d.uses or 0 }} time{{ 's' if (d.uses or 0) != 1 }}{% if d.max_uses %} of {{ d.max_uses }}{% endif %}{% if d.expires %}; works through {{ d.expires|datefmt }}{% endif %}</li>
+    {% if d.note %}<li>Note: {{ d.note }}</li>{% endif %}
+    {% if problem(d) %}<li>Right now: {{ problem(d)|replace('That discount code ', 'it ') }}</li>{% endif %}
+  </ul>
+  {% endfor %}
+</form>
+{% else %}<p>No codes match.</p>{% endif %}
 {% endblock %}

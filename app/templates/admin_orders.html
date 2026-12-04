@@ -3,24 +3,59 @@
 {% block main %}
 <h1>Orders</h1>
 {% include "_admin_nav.html" %}
+
+<h2>Filter</h2>
 <form method="get" action="/admin/orders" class="filters">
+  <label for="f-oid">Order number</label><input type="text" id="f-oid" name="oid" value="{{ f.oid }}">
+  <label for="f-customer">Customer email or name</label><input type="text" id="f-customer" name="customer" value="{{ f.customer }}">
   <label for="f-status">Status</label>
-  <select id="f-status" name="status">
-    <option value="">All</option>
-    {% for s in statuses %}<option value="{{ s }}"{{ ' selected' if s == sel_status }}>{{ s }}</option>{% endfor %}
-  </select>
-  <label for="f-q">Search order number, email, name or code</label>
-  <input type="text" id="f-q" name="q" value="{{ q }}">
+  <select id="f-status" name="status"><option value="">Any</option>{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if s == f.status }}>{{ s }}</option>{% endfor %}</select>
+  <label for="f-paid">Paid by</label>
+  <select id="f-paid" name="paid_via"><option value="">Any</option><option value="none"{{ ' selected' if f.paid_via == 'none' }}>Not paid</option>{% for p in paid_vias %}<option value="{{ p }}"{{ ' selected' if p == f.paid_via }}>{{ p }}</option>{% endfor %}</select>
+  <label for="f-code">Pack or discount code</label><input type="text" id="f-code" name="code" value="{{ f.code }}">
+  <label for="f-from">Placed on or after (year-month-day)</label><input type="text" id="f-from" name="date_from" value="{{ f.date_from }}" placeholder="2026-12-01">
+  <label for="f-to">Placed on or before (year-month-day)</label><input type="text" id="f-to" name="date_to" value="{{ f.date_to }}" placeholder="2026-12-31">
+  <label for="f-sort">Order</label>
+  <select id="f-sort" name="sort"><option value="">Newest first</option><option value="oldest"{{ ' selected' if f.sort == 'oldest' }}>Oldest first</option></select>
   <button type="submit">Show orders</button>
+  <a href="/admin/orders">Clear filters</a>
 </form>
-<table>
-<caption>{{ orders|length }} order{{ 's' if orders|length != 1 }}{% if sel_status %} with status {{ sel_status }}{% endif %}{% if q %} matching "{{ q }}"{% endif %}, newest first</caption>
-<thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col">Customer</th><th scope="col">Pages</th><th scope="col">Total</th><th scope="col">Paid by</th></tr></thead>
-<tbody>
-{% for o in orders %}
-<tr><th scope="row"><a href="/admin/order/{{ o.id }}">{{ o.id }}</a></th><td>{{ o.created|datefmt }}</td><td>{{ o.status }}</td>
-<td>{{ o.email or 'deleted' }}</td><td>{{ o.workable_pages }} of {{ o.source_pages }}</td>
-<td>{{ dollars(final(o)) }}{% if o.refunded_cents %}, {{ dollars(o.refunded_cents) }} refunded{% endif %}</td><td>{{ o.paid_via or 'not paid' }}</td></tr>
-{% else %}<tr><td colspan="7">No orders match.</td></tr>{% endfor %}
-</tbody></table>
+<p><a href="/admin/orders.csv{{ '?' ~ qs if qs }}">Download these orders as a spreadsheet (CSV)</a></p>
+
+<h2>{{ orders|length }} order{{ 's' if orders|length != 1 }}{% if orders|length == 500 %} (first 500; narrow the filter to see more){% endif %}</h2>
+<form method="post" action="/admin/orders/bulk">
+  {% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <fieldset>
+    <legend>Do something with the selected orders</legend>
+    <div class="choice"><input type="checkbox" id="b-all" name="all_listed" value="1"><label for="b-all">Use every order listed on this page ({{ orders|length }}), instead of the ones I tick</label></div>
+    <label for="b-action">Action</label>
+    <select id="b-action" name="bulk_action">
+      <option value="">Choose an action</option>
+      <option value="set_status">Change status to the one chosen below</option>
+      <option value="mark_paid">Mark paid</option>
+      <option value="cancel">Cancel (paid orders are skipped)</option>
+      <option value="resend">Email each customer their order link</option>
+      <option value="retry">Convert again</option>
+      <option value="delete_files">Delete files and customer details</option>
+    </select>
+    <label for="b-status">New status (for "Change status")</label>
+    <select id="b-status" name="status">{% for s in settable %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
+    <label for="b-note">Reason or note (saved in each order's history)</label><input type="text" id="b-note" name="note">
+    <div class="choice"><input type="checkbox" id="b-notify" name="notify" value="1"><label for="b-notify">Email customers (for "Mark paid" and "Cancel")</label></div>
+    <div class="choice"><input type="checkbox" id="b-confirm" name="confirm" value="1"><label for="b-confirm">Yes, I'm sure (needed to mark paid, cancel or delete)</label></div>
+    <button type="submit">Apply to selected orders</button>
+  </fieldset>
+
+  <table>
+  <caption>Orders. Tick the ones to change, then use the form above.</caption>
+  <thead><tr><th scope="col">Select</th><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col">Customer</th><th scope="col">Pages</th><th scope="col">Total</th><th scope="col">Paid by</th></tr></thead>
+  <tbody>
+  {% for o in orders %}
+  <tr><td><input type="checkbox" name="ids" value="{{ o.id }}" id="sel-{{ o.id }}" aria-label="Select order {{ o.id }}"></td>
+  <th scope="row"><a href="/admin/order/{{ o.id }}">{{ o.id }}</a></th><td>{{ o.created|datefmt }}</td><td>{{ o.status }}</td>
+  <td>{{ o.email or 'deleted' }}{% if o.name %} ({{ o.name }}){% endif %}</td><td>{{ o.workable_pages }} of {{ o.source_pages }}</td>
+  <td>{{ dollars(final(o)) }}{% if o.refunded_cents %}, {{ dollars(o.refunded_cents) }} refunded{% endif %}</td><td>{{ o.paid_via or 'not paid' }}</td></tr>
+  {% else %}<tr><td colspan="8">No orders match.</td></tr>{% endfor %}
+  </tbody></table>
+</form>
 {% endblock %}
