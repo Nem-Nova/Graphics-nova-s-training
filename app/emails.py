@@ -47,7 +47,7 @@ def paid(link, o):
             f"Download your print-ready PDF here:\n{link}\n\n"
             "On that page you'll find a version for swell paper, one for ViewPlus and APH embossers, one for Index "
             "embossers, and a braille text file. "
-            "Keep this email: the link keeps working if you need to download it again." + SIGN)
+            "Keep this email: the link works for 90 days if you need to download it again." + SIGN)
 
 
 def pack(code, pages):
@@ -122,3 +122,44 @@ def to_html(subject: str, body: str) -> str:
 {paras}
 <p style="margin:24px 0 0;padding-top:14px;border-top:1px solid #dfe3ee;font-size:13px;color:#555">Nova's Training · Assistive Technology Tutoring · <a href="https://novastraining.com/" style="color:#1a3a9c">novastraining.com</a></p>
 </div></body></html>"""
+
+
+def _stop(stop_link):
+    return f"\n\nDon't want these reminders? Turn them off here:\n{stop_link}"
+
+
+def proof_reminder(link, o, expires_text, last=False, waiting_decision=False, stop_link=""):
+    pages = o.get("workable_pages") or 0
+    if last:
+        head = f"Your tactile graphics proof expires on {expires_text}, in 3 days."
+    else:
+        head = "Just a reminder: your free tactile graphics proof is ready and waiting for you."
+    ask = ("Some pages couldn't be converted, so we need to know whether to go ahead with the others. "
+           if waiting_decision else "")
+    return (f"{head}\n\n{ask}Open your order page to review it, ask for changes, or approve it:\n{link}\n\n"
+            f"Unpaid proofs are deleted on {expires_text} to protect your privacy. "
+            f"After that you'd need to upload the {'pages' if pages != 1 else 'page'} again." + SIGN + _stop(stop_link))
+
+
+def check_in(link, stop_link=""):
+    return ("How did your tactile graphics turn out?\n\n"
+            "If anything didn't print or feel right (a label in the wrong place, lines too close, braille that doesn't "
+            "read well), just reply to this email and tell us. We'll fix it for free.\n\n"
+            "And if they worked well, we'd love to hear that too. A sentence about how you used them helps other "
+            "teachers and families find us.\n\n"
+            f"Your order page:\n{link}" + SIGN + _stop(stop_link))
+
+
+def files_expiring(link, when_text, stop_link=""):
+    return (f"Your tactile graphics files will be deleted from our server on {when_text}, 90 days after your order, "
+            "to protect your privacy.\n\n"
+            f"If you might need them again, download them before then:\n{link}" + SIGN + _stop(stop_link))
+
+
+def pack_low(code, pages_left, stop_link=""):
+    if pages_left <= 0:
+        head = f"Your page pack {code} is used up."
+    else:
+        head = f"Your page pack {code} has {pages_left} page{'s' if pages_left != 1 else ''} left."
+    return (f"{head}\n\nWhen you need more, you can buy another pack here:\n{config.PUBLIC_URL}/packs\n\n"
+            f"Check your balance anytime: {config.PUBLIC_URL}/packs/balance?code={code}" + SIGN + _stop(stop_link))

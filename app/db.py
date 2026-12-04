@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS refunds(
 CREATE TABLE IF NOT EXISTS discounts(
   code TEXT PRIMARY KEY, kind TEXT, value INTEGER, max_uses INTEGER, uses INTEGER DEFAULT 0, expires REAL,
   active INTEGER DEFAULT 1, note TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS sent_notices(
+  kind TEXT, ref TEXT, key TEXT, sent REAL, PRIMARY KEY(kind, ref, key));
 CREATE TABLE IF NOT EXISTS admin_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, kind TEXT, ref TEXT, action TEXT, detail TEXT);
 """
@@ -54,7 +56,7 @@ def conn():
             c.execute("ALTER TABLE orders ADD COLUMN ip TEXT")
         if "skipped" not in ocols:
             c.execute("ALTER TABLE orders ADD COLUMN skipped TEXT")
-        for col, typ in (("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
+        for col, typ in (("no_reminders", "INTEGER DEFAULT 0"), ("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
                          ("discount_cents", "INTEGER DEFAULT 0")):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
@@ -62,6 +64,8 @@ def conn():
         for col, typ in (("capture_id", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0")):
             if col not in pcols:
                 c.execute(f"ALTER TABLE payments ADD COLUMN {col} {typ}")
+        if "no_reminders" not in [r[1] for r in c.execute("PRAGMA table_info(packs)")]:
+            c.execute("ALTER TABLE packs ADD COLUMN no_reminders INTEGER DEFAULT 0")
         if "read" not in cols:
             c.execute("ALTER TABLE interest ADD COLUMN read INTEGER DEFAULT 0")
         if "to_addr" not in [r[1] for r in c.execute("PRAGMA table_info(outbox)")]:

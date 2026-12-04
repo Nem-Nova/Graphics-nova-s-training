@@ -109,7 +109,14 @@ def status() -> dict:
 
 
 def _loop():
+    from app import reminders
     while True:
+        try:
+            sent = reminders.run_once()             # before the clean-up, so warnings go out first
+            if any(sent.values()):
+                logging.info("reminders: %s", sent)
+        except Exception:
+            logging.exception("reminder run failed")
         try:
             r = run_once()
             if any(r.values()):

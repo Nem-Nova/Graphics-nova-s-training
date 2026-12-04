@@ -41,7 +41,7 @@ async def protect(request: Request, call_next):
     path = request.url.path
     if security.cross_site_post(request.method, path, request.headers):
         return PlainTextResponse("This form can only be sent from graphics.novastraining.com.", status_code=403)
-    guessable = path.startswith("/o/") or path.startswith("/packs/balance") or path.startswith("/packs/return")
+    guessable = path.startswith(("/o/", "/packs/balance", "/packs/return", "/packs/reminders"))
     ip = client_ip(request) if guessable else ""
     if guessable and security.too_many("guess", ip, security.GUESS_MAX, security.GUESS_WINDOW):
         return PlainTextResponse("Too many wrong links or codes from your connection. Please wait an hour, or "
@@ -716,6 +716,21 @@ def delete_order(oid: str, t: str = "", confirm: str = Form("")):
     return RedirectResponse(f"/o/{oid}?t={t}&msg=deleted", status_code=303)
 
 
+@app.get("/o/{oid}/reminders", response_class=HTMLResponse)
+def reminders_page(request: Request, oid: str, t: str = "", done: int = 0):
+    """A page with a button (not a link that acts), so email scanners that open links can't switch these off."""
+    o = get_order(oid, t)
+    return page(request, "reminders.html", what=f"order {oid}", action=f"/o/{oid}/reminders?t={t}",
+                off=bool(o.get("no_reminders")), done=done)
+
+
+@app.post("/o/{oid}/reminders")
+def reminders_set(oid: str, t: str = "", on: str = Form("")):
+    get_order(oid, t)
+    db.update_order(oid, no_reminders=0 if on else 1)
+    return RedirectResponse(f"/o/{oid}/reminders?t={t}&done=1", status_code=303)
+
+
 @app.post("/o/{oid}/pay/paypal")
 def pay_paypal(oid: str, t: str = ""):
     o = get_order(oid, t)
@@ -913,6 +928,24 @@ def pack_return(request: Request, code: str = "", token: str = ""):
         mailer.send(config.NOTIFY_EMAIL, "Page pack sold", f"{p['email']} bought {p['pages_total']} pages ({code}).")
     p = db.one("SELECT * FROM packs WHERE code=?", code)
     return page(request, "pack_done.html", p=p)
+
+
+@app.get("/packs/reminders", response_class=HTMLResponse)
+def pack_reminders_page(request: Request, code: str = "", done: int = 0):
+    p = db.one("SELECT * FROM packs WHERE code=?", code.strip().upper()) if code else None
+    if not p:
+        raise HTTPException(404, "Pack not found.")
+    return page(request, "reminders.html", what=f"page pack {p['code']}", action=f"/packs/reminders?code={p['code']}",
+                off=bool(p.get("no_reminders")), done=done)
+
+
+@app.post("/packs/reminders")
+def pack_reminders_set(code: str = "", on: str = Form("")):
+    p = db.one("SELECT * FROM packs WHERE code=?", code.strip().upper()) if code else None
+    if not p:
+        raise HTTPException(404, "Pack not found.")
+    db.run("UPDATE packs SET no_reminders=? WHERE code=?", 0 if on else 1, p["code"])
+    return RedirectResponse(f"/packs/reminders?code={p['code']}&done=1", status_code=303)
 
 
 @app.get("/packs/balance", response_class=HTMLResponse)

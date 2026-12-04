@@ -1011,3 +1011,56 @@ def test_unpaid_proofs_expire_and_cleanup_covers_stuck_orders(site):
     r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False, headers={"origin": "https://graphics.test"})
     assert "paypal.test" not in r.headers["location"]                                 # can't pay for it
     assert client.get("/healthz").json()["data_cleanup"]["removed_so_far"]["expired"] == 2
+
+
+def test_reminder_emails(site):
+    client, jobs, calls, db = site
+    from app import reminders
+    import time as _t
+    day = 86400
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    made = db.one("SELECT created FROM orders WHERE id=?", oid)["created"]
+    subjects = lambda: [m["subject"] for m in db.all_("SELECT subject FROM outbox WHERE to_addr='teacher@school.org' ORDER BY id")]
+    before = len(subjects())
+    # nothing before a week; weekly reminders; one per step even if run every hour
+    assert reminders.run_once(made + 6 * day, force_daytime=True)["proof"] == 0
+    for d in (7, 7.1, 14, 21, 27):
+        reminders.run_once(made + d * day, force_daytime=True)
+    sent = subjects()[before:]
+    assert sent == ["Your tactile graphics proof is waiting"] * 3 + ["Your tactile graphics proof expires in 3 days"]
+    body = db.one("SELECT body FROM outbox ORDER BY id DESC LIMIT 1")["body"]
+    assert f"/o/{oid}/reminders?t=" in body and "in 3 days" in body
+    # night time: nothing goes out
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    night = datetime(2026, 12, 4, 3, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    noon = datetime(2026, 12, 4, 12, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    assert not reminders.daytime(night) and reminders.daytime(noon)
+    assert reminders.run_once(night) == {"proof": 0, "checkin": 0, "files": 0, "pack": 0}
+    # turning reminders off (a button, not a link) stops them
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid2)
+    assert "Turn off these reminders" in client.get(f"/o/{oid2}/reminders?t={t2}").text
+    client.post(f"/o/{oid2}/reminders?t={t2}", headers={"origin": "https://graphics.test"})
+    made2 = db.one("SELECT created FROM orders WHERE id=?", oid2)["created"]
+    assert reminders.run_once(made2 + 8 * day, force_daytime=True)["proof"] == 0
+    # paid order: check-in after 2 days, files warning at day 83
+    _admin_post(client, f"/admin/order/{oid}/action", action="mark_paid", note="test")
+    paid = db.one("SELECT paid_at FROM orders WHERE id=?", oid)["paid_at"]
+    assert reminders.run_once(paid + 3 * day, force_daytime=True)["checkin"] == 1
+    assert reminders.run_once(paid + 4 * day, force_daytime=True)["checkin"] == 0
+    assert reminders.run_once(paid + 84 * day, force_daytime=True)["files"] == 1
+    assert "automatic email: how did it print?" in client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
+    # page pack: low, then used up, then topped up and low again
+    _admin_post(client, "/admin/packs/create", email="pack@x.org", pages="2")
+    code = db.one("SELECT code FROM packs WHERE email='pack@x.org'")["code"]
+    assert reminders.run_once(force_daytime=True)["pack"] == 1
+    assert reminders.run_once(force_daytime=True)["pack"] == 0
+    db.run("UPDATE packs SET pages_left=0 WHERE code=?", code)
+    assert reminders.run_once(force_daytime=True)["pack"] == 1
+    db.run("UPDATE packs SET pages_left=10 WHERE code=?", code)
+    reminders.run_once(force_daytime=True)
+    db.run("UPDATE packs SET pages_left=1 WHERE code=?", code)
+    assert reminders.run_once(force_daytime=True)["pack"] == 1
+    assert "Turn off these reminders" in client.get(f"/packs/reminders?code={code}").text

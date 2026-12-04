@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Email reminders{% endblock %}
+{% block main %}
+<h1>Email reminders for {{ what }}</h1>
+{% if done %}<div class="notice" role="status">Saved. Reminders are now {{ 'off' if off else 'on' }}.</div>{% endif %}
+<p>These are short emails about your {{ what }}: reminders before a proof expires, a check-in after delivery, a warning
+before files are deleted, and a note when a page pack runs low. They're {{ 'off' if off else 'on' }} right now.</p>
+<form method="post" action="{{ action }}">
+  {% if off %}<button type="submit" name="on" value="1">Turn reminders back on</button>
+  {% else %}<button type="submit">Turn off these reminders</button>{% endif %}
+</form>
+<p>Emails you ask for, like your proof link or payment receipt, still arrive either way.</p>
+{% endblock %}
