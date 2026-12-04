@@ -52,12 +52,12 @@ def run_once(now: float | None = None) -> dict:
                      "AND COALESCE(files_deleted,0)=0 AND created < ?", *UNPAID, now - UNPAID_FILES_DAYS * DAY):
         forget_order(o["id"])
         done["unpaid"] += 1
-    for o in db.all_("SELECT id FROM orders WHERE status='paid' AND COALESCE(files_deleted,0)=0 AND paid_at < ?",
+    for o in db.all_("SELECT id FROM orders WHERE status IN ('paid','refunded') AND COALESCE(files_deleted,0)=0 AND paid_at < ?",
                      now - PAID_FILES_DAYS * DAY):
         _delete_files(o["id"])
         db.run("UPDATE orders SET files_deleted=? WHERE id=?", now, o["id"])
         done["paid_files"] += 1
-    for o in db.all_("SELECT id FROM orders WHERE status='paid' AND email != '' AND paid_at < ?",
+    for o in db.all_("SELECT id FROM orders WHERE status IN ('paid','refunded') AND email != '' AND paid_at < ?",
                      now - PAID_CONTACT_DAYS * DAY):
         forget_order(o["id"])
         done["paid_contact"] += 1

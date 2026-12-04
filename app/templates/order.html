@@ -14,8 +14,11 @@
   'partial_ok': 'Thanks. You can now approve and pay for the converted pages.',
   'deleted': 'Done. Your pictures, files and details have been deleted from our server.',
   'delete_confirm': 'To delete, tick the box to confirm, then press Delete.',
-  'delete_wait': 'Your order is still being converted. Please wait a minute, then delete it.'} %}
-{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid', 'partial_ok', 'deleted') }}" role="alert">{{ messages[msg] }}</div>{% endif %}
+  'delete_wait': 'Your order is still being converted. Please wait a minute, then delete it.',
+  'discount_ok': 'Discount code applied.',
+  'discount_removed': 'Discount code removed.',
+  'discount_bad': 'That discount code is not valid, has expired, or has been used up.'} %}
+{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid', 'partial_ok', 'deleted', 'discount_ok', 'discount_removed') }}" role="alert">{{ messages[msg] }}</div>{% endif %}
 
 <div id="status" role="status" aria-live="polite" class="status" data-status="{{ o.status }}"
      data-url="/o/{{ o.id }}/status.json?t={{ t }}">{{ status_text }}</div>
@@ -53,9 +56,15 @@
 </form>
 <p>You can also ask for changes below; describing a skipped page often helps, for example "page 2 is a map of Ohio, keep just the rivers".</p>
 {% else %}
-<h2>Approve and pay {{ dollars(o.price_cents) }}</h2>
+<h2 id="pay">Approve and pay {{ dollars(total) }}</h2>
+{% if off %}<p>Price {{ dollars(o.price_cents) }}, minus {{ dollars(off) }} with discount code {{ o.discount_code }}.</p>{% endif %}
+{% if total <= 0 %}
+<form method="post" action="/o/{{ o.id }}/pay/free?t={{ t }}">
+  <button type="submit">Approve and get my files (free with your code)</button>
+</form>
+{% else %}
 <form method="post" action="/o/{{ o.id }}/pay/paypal?t={{ t }}">
-  <button type="submit">Approve and pay with PayPal</button>
+  <button type="submit">Approve and pay {{ dollars(total) }} with PayPal</button>
 </form>
 <form method="post" action="/o/{{ o.id }}/pay/pack?t={{ t }}" class="inline">
   <h3>Or use a page pack</h3>
@@ -63,6 +72,18 @@
   <p class="hint" id="pack-hint">This order uses {{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} from your pack.</p>
   <input type="text" id="pack_code" name="pack_code" autocomplete="off" aria-describedby="pack-hint">
   <button type="submit">Approve and use pack</button>
+</form>
+{% endif %}
+<form method="post" action="/o/{{ o.id }}/discount?t={{ t }}" class="inline">
+  <h3>Discount code</h3>
+  {% if o.discount_code and off %}
+  <p>Using {{ o.discount_code }} ({{ dollars(off) }} off).</p>
+  <button type="submit" name="remove" value="1">Remove discount code</button>
+  {% else %}
+  <label for="discount_code">Have a discount code?</label>
+  <input type="text" id="discount_code" name="discount_code" autocomplete="off">
+  <button type="submit">Apply code</button>
+  {% endif %}
 </form>
 {% endif %}
 

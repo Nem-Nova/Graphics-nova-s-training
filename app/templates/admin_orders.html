@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Admin: orders{% endblock %}
+{% block main %}
+<h1>Orders</h1>
+{% include "_admin_nav.html" %}
+<form method="get" action="/admin/orders" class="filters">
+  <label for="f-status">Status</label>
+  <select id="f-status" name="status">
+    <option value="">All</option>
+    {% for s in statuses %}<option value="{{ s }}"{{ ' selected' if s == sel_status }}>{{ s }}</option>{% endfor %}
+  </select>
+  <label for="f-q">Search order number, email, name or code</label>
+  <input type="text" id="f-q" name="q" value="{{ q }}">
+  <button type="submit">Show orders</button>
+</form>
+<table>
+<caption>{{ orders|length }} order{{ 's' if orders|length != 1 }}{% if sel_status %} with status {{ sel_status }}{% endif %}{% if q %} matching "{{ q }}"{% endif %}, newest first</caption>
+<thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col">Customer</th><th scope="col">Pages</th><th scope="col">Total</th><th scope="col">Paid by</th></tr></thead>
+<tbody>
+{% for o in orders %}
+<tr><th scope="row"><a href="/admin/order/{{ o.id }}">{{ o.id }}</a></th><td>{{ o.created|datefmt }}</td><td>{{ o.status }}</td>
+<td>{{ o.email or 'deleted' }}</td><td>{{ o.workable_pages }} of {{ o.source_pages }}</td>
+<td>{{ dollars(final(o)) }}{% if o.refunded_cents %}, {{ dollars(o.refunded_cents) }} refunded{% endif %}</td><td>{{ o.paid_via or 'not paid' }}</td></tr>
+{% else %}<tr><td colspan="7">No orders match.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

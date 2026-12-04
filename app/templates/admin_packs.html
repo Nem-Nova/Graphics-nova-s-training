@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Admin: page packs{% endblock %}
+{% block main %}
+<h1>Page packs</h1>
+{% include "_admin_nav.html" %}
+<h2>Create a pack</h2>
+<p>For invoices, purchase orders or gifts. The code is emailed to the customer.</p>
+<form method="post" action="/admin/packs/create">
+  <label for="a-email">Customer email</label><input type="email" id="a-email" name="email" required>
+  <label for="a-pages">Pages</label><input type="number" id="a-pages" name="pages" min="1" max="1000" value="10">
+  <label for="a-note">Note (for example, invoice number)</label><input type="text" id="a-note" name="note">
+  <button type="submit">Create pack</button>
+</form>
+
+<h2>Find packs</h2>
+<form method="get" action="/admin/packs" class="filters">
+  <label for="f-q">Search code, email or note</label><input type="text" id="f-q" name="q" value="{{ q }}">
+  <div class="choice"><input type="checkbox" id="f-all" name="show" value="all"{{ ' checked' if show == 'all' }}><label for="f-all">Include used up, deactivated, refunded and deleted packs</label></div>
+  <button type="submit">Show packs</button>
+</form>
+<table>
+<caption>{{ packs|length }} pack{{ 's' if packs|length != 1 }}, newest first</caption>
+<thead><tr><th scope="col">Code</th><th scope="col">Customer</th><th scope="col">Pages left</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
+<tbody>
+{% for p in packs %}<tr><th scope="row"><a href="/admin/pack/{{ p.code }}">{{ p.code }}</a></th><td>{{ p.email or 'removed' }}{% if p.email %} (<a href="{{ mailto_for(p) }}">email<span class="vh"> {{ p.email }}</span></a>){% endif %}</td><td>{{ p.pages_left }} of {{ p.pages_total }}</td><td>{{ p.status }}</td><td>{{ p.source }}</td><td>{{ p.note or '' }}</td></tr>
+{% else %}<tr><td colspan="6">No packs match.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

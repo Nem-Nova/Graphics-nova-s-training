@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Admin: mailed-copy messages{% endblock %}
+{% block main %}
+<h1>Mailed-copy messages</h1>
+{% include "_admin_nav.html" %}
+<p>Messages from the "Mail me printed copies" form, newest first. Each one is also emailed to info@novastraining.com when it arrives.</p>
+{% if rows %}<form method="post" action="/admin/feedback/read-all"><button type="submit">Mark all read</button></form>{% endif %}
+{% for f in rows %}
+<h2>{{ 'New: ' if not f.read }}{{ f.created|datefmt }}, {{ f.email or 'no email given' }}</h2>
+<blockquote>{% for line in (f.message or '(no message)').split('\n') %}{{ line }}<br>{% endfor %}</blockquote>
+<p>{% if f.email %}<a href="{{ reply(f) }}">Reply to {{ f.email }}</a>{% endif %}</p>
+<form method="post" action="/admin/feedback/{{ f.id }}/read" class="inline">
+  {% if f.read %}<button type="submit" name="unread" value="1">Mark unread</button>{% else %}<button type="submit">Mark read</button>{% endif %}
+</form>
+{% else %}<p>No messages yet.</p>{% endfor %}
+{% endblock %}

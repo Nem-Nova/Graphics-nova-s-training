@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Admin: discount codes{% endblock %}
+{% block main %}
+<h1>Discount codes</h1>
+{% include "_admin_nav.html" %}
+<p>Customers type a code on their proof page before paying. A code that covers the whole price makes the order free. A use is counted when an order is paid.</p>
+<h2>Create a code</h2>
+<form method="post" action="/admin/discounts/create">
+  <label for="d-code">Code</label>
+  <p class="hint" id="d-code-hint">Letters, numbers and dashes. Leave as is for a random code, or type your own, like TEACHER10.</p>
+  <input type="text" id="d-code" name="code" value="{{ suggested }}" aria-describedby="d-code-hint">
+  <fieldset>
+    <legend>Type of discount</legend>
+    <div class="choice"><input type="radio" id="k-pct" name="kind" value="percent" checked><label for="k-pct">Percent off</label></div>
+    <div class="choice"><input type="radio" id="k-amt" name="kind" value="amount"><label for="k-amt">Dollar amount off</label></div>
+  </fieldset>
+  <label for="d-value">How much (percent, like 25, or dollars, like 5.00)</label>
+  <input type="text" id="d-value" name="value" inputmode="decimal" required>
+  <label for="d-max">Limit total uses (leave blank for no limit)</label>
+  <input type="number" id="d-max" name="max_uses" min="1">
+  <label for="d-exp">Last day it works, as year-month-day (leave blank for no end)</label>
+  <input type="text" id="d-exp" name="expires" placeholder="2027-01-31">
+  <label for="d-note">Note (who it's for)</label>
+  <input type="text" id="d-note" name="note">
+  <button type="submit">Create code</button>
+</form>
+
+<h2>Your codes</h2>
+{% for d in codes %}
+<h3>{{ d.code }}: {{ describe(d) }}{{ '' if d.active else ' (deactivated)' }}</h3>
+<ul>
+  <li>Used {{ d.uses or 0 }} time{{ 's' if (d.uses or 0) != 1 }}{% if d.max_uses %} of {{ d.max_uses }}{% endif %}{% if d.expires %}; works through {{ d.expires|datefmt }}{% endif %}</li>
+  {% if d.note %}<li>Note: {{ d.note }}</li>{% endif %}
+  {% if problem(d) %}<li>Right now: {{ problem(d)|replace('That discount code ', 'it ') }}</li>{% endif %}
+</ul>
+<form method="post" action="/admin/discounts/{{ d.code }}/action" class="inline">
+  {% if d.active %}<button type="submit" name="action" value="deactivate">Deactivate {{ d.code }}</button>{% else %}<button type="submit" name="action" value="reactivate">Reactivate {{ d.code }}</button>{% endif %}
+  {% if not d.uses %}<button type="submit" name="action" value="delete">Delete {{ d.code }}</button>{% endif %}
+</form>
+{% else %}<p>No discount codes yet.</p>{% endfor %}
+{% endblock %}

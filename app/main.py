@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, emails, jobs, mailer, paypal, security, retention, adminauth
+from app import config, db, emails, jobs, mailer, paypal, security, retention, adminauth, discounts
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
@@ -75,6 +75,7 @@ STATUS_TEXT = {
     "not_workable": "We couldn't make a clear tactile graphic from this upload. You have not been charged.",
     "failed": "Something went wrong converting your order. Nova's Training has been notified and you have not been charged.",
     "cancelled": "This order was cancelled. You have not been charged.",
+    "refunded": "This order was refunded.",
     "deleted": "You deleted this order. Its pictures, files and your details have been removed.",
 }
 
@@ -632,7 +633,8 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
                 status_text=STATUS_TEXT.get(o["status"], o["status"]),
                 notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
                 skipped=json.loads(o.get("skipped") or "[]") if o["status"] == "proof" else [],
-                link=f"{config.PUBLIC_URL}/o/{oid}?t={t}")
+                link=f"{config.PUBLIC_URL}/o/{oid}?t={t}", discount=discounts.get(o.get("discount_code") or ""),
+                off=discounts.order_discount(o), total=discounts.final_cents(o))
 
 
 @app.get("/o/{oid}/scene/{n}.json")
@@ -711,11 +713,14 @@ def pay_paypal(oid: str, t: str = ""):
         return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
     if needs_decision(o):
         return RedirectResponse(f"/o/{oid}?t={t}&msg=decide_first#decide", status_code=303)
+    total = discounts.final_cents(o)
+    if total <= 0:                                   # a discount code covers it all
+        return RedirectResponse(f"/o/{oid}?t={t}#pay", status_code=303)
     ret = f"{config.PUBLIC_URL}/o/{oid}/paypal-return?t={t}"
-    pid, url = paypal.create_order(o["price_cents"], f"Tactile graphics order {oid} ({o['workable_pages']} page(s))",
+    pid, url = paypal.create_order(total, f"Tactile graphics order {oid} ({o['workable_pages']} page(s))",
                                    f"order:{oid}", ret, f"{config.PUBLIC_URL}/o/{oid}?t={t}&msg=cancelled")
     db.run("INSERT OR REPLACE INTO payments(paypal_order_id, kind, ref, amount_cents, status, created) VALUES(?,?,?,?,?,?)",
-           pid, "order", oid, o["price_cents"], "created", time.time())
+           pid, "order", oid, total, "created", time.time())
     db.update_order(oid, paypal_order_id=pid)
     return RedirectResponse(url, status_code=303)
 
@@ -728,8 +733,8 @@ def _capture_checked(pid: str, kind: str, ref: str):
         return True
     done, amount, custom, raw = paypal.capture(pid)
     ok = done and amount == pay["amount_cents"] and custom == f"{kind}:{ref}"
-    db.run("UPDATE payments SET status=?, captured=?, raw=? WHERE paypal_order_id=?",
-           "captured" if ok else "failed", time.time(), json.dumps(raw)[:20000], pid)
+    db.run("UPDATE payments SET status=?, captured=?, raw=?, capture_id=? WHERE paypal_order_id=?",
+           "captured" if ok else "failed", time.time(), json.dumps(raw)[:20000], paypal.capture_id(raw), pid)
     return ok
 
 
@@ -742,9 +747,46 @@ def paypal_return(oid: str, t: str = "", token: str = ""):
         return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
     if _capture_checked(token, "order", oid):
         db.update_order(oid, status="paid", paid_via="paypal", paid_at=time.time())
+        discounts.mark_used(oid)
         _paid_mail(oid)
         return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
     return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+
+
+@app.post("/o/{oid}/discount")
+def apply_discount(oid: str, t: str = "", discount_code: str = Form(""), remove: str = Form("")):
+    o = get_order(oid, t)
+    if o["status"] != "proof":
+        return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    if remove:
+        db.update_order(oid, discount_code=None)
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=discount_removed#pay", status_code=303)
+    d = discounts.get(discount_code)
+    why = discounts.problem(d)
+    if why:
+        r = RedirectResponse(f"/o/{oid}?t={t}&msg=discount_bad#pay", status_code=303)
+        r.headers["x-guess-miss"] = "1"                     # counts toward the guessing limit
+        return r
+    db.update_order(oid, discount_code=d["code"])
+    return RedirectResponse(f"/o/{oid}?t={t}&msg=discount_ok#pay", status_code=303)
+
+
+@app.post("/o/{oid}/pay/free")
+def pay_free(oid: str, t: str = ""):
+    """An order whose discount code covers the whole price."""
+    o = get_order(oid, t)
+    if o["status"] != "proof" or needs_decision(o) or discounts.final_cents(o) > 0:
+        return RedirectResponse(f"/o/{oid}?t={t}#pay", status_code=303)
+    db.update_order(oid, status="paid", paid_via="discount", paid_at=time.time())
+    discounts.mark_used(oid)
+    admin_log("order", oid, "paid with discount code", o.get("discount_code") or "")
+    _paid_mail(oid)
+    return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
+
+
+def admin_log(kind: str, ref: str, action: str, detail: str = ""):
+    db.run("INSERT INTO admin_log(created, kind, ref, action, detail) VALUES(?,?,?,?,?)",
+           time.time(), kind, ref, action, (detail or "")[:1000])
 
 
 @app.post("/o/{oid}/pay/pack")
@@ -873,75 +915,8 @@ def pack_balance(request: Request, code: str = ""):
 
 
 # ------------------------------------------------------------------ admin
-@app.get("/admin", response_class=HTMLResponse)
-def admin_home(request: Request, ok=Depends(admin), msg: str = ""):
-    orders = db.all_("SELECT * FROM orders ORDER BY created DESC LIMIT 200")
-    packs = db.all_("SELECT * FROM packs WHERE status='active' ORDER BY created DESC LIMIT 200")
-    paid = db.one("SELECT COALESCE(SUM(amount_cents),0) AS c FROM payments WHERE status='captured'")["c"]
-    interest = {r["kind"]: r["n"] for r in db.all_("SELECT kind, COUNT(*) AS n FROM interest GROUP BY kind")}
-    interest["mail_people"] = db.one("SELECT COUNT(DISTINCT visitor) AS n FROM interest WHERE kind='mail_selected' "
-                                     "AND visitor IS NOT NULL")["n"]
-    since = time.time() - 30*86400
-    interest["mail_30d"] = db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"]
-    feedback = db.all_("SELECT * FROM interest WHERE kind='mail_feedback' ORDER BY created DESC LIMIT 100")
-    t = db.one("SELECT COALESCE(SUM(ai_in),0) AS i, COALESCE(SUM(ai_out),0) AS o, "
-               "COALESCE(SUM(CASE WHEN ai_in>0 THEN source_pages END),0) AS p, "
-               "COALESCE(SUM(CASE WHEN created > ? THEN ai_in END),0) AS i30, "
-               "COALESCE(SUM(CASE WHEN created > ? THEN ai_out END),0) AS o30 FROM orders",
-               time.time() - 30*86400, time.time() - 30*86400)
-    cost = lambda i, o: (i * config.AI_PRICE_IN + o * config.AI_PRICE_OUT) / 1e6
-    ai_cost = {"total": cost(t["i"], t["o"]), "last30": cost(t["i30"], t["o30"]),
-               "per_page": cost(t["i"], t["o"]) / t["p"] if t["p"] else 0}
-    return page(request, "admin.html", orders=orders, packs=packs, revenue=paid, msg=msg, hardening=hardening_summary(),
-                interest=interest, feedback=feedback, relay=mailer.relay_status(), ai_cost=ai_cost,
-                status_text=STATUS_TEXT)
 
 
-@app.post("/admin/pack")
-def admin_pack(ok=Depends(admin), email: str = Form(""), pages: int = Form(0), note: str = Form("")):
-    if pages <= 0 or pages > 1000 or not EMAIL_RE.match(email.strip()):
-        return RedirectResponse("/admin?msg=pack_invalid", status_code=303)
-    code = new_pack_code()
-    db.run("INSERT INTO packs(code, email, pages_total, pages_left, created, source, status, note) VALUES(?,?,?,?,?,?,?,?)",
-           code, email.strip(), pages, pages, time.time(), "admin", "active", note.strip()[:300])
-    mailer.send(email.strip(), "Your Nova's Training page pack code", emails.pack(code, pages))
-    return RedirectResponse(f"/admin?msg=pack_created:{code}", status_code=303)
-
-
-@app.post("/admin/order/{oid}/retry")
-def admin_retry(oid: str, ok=Depends(admin)):
-    o = db.one("SELECT * FROM orders WHERE id=?", oid)
-    if o and o["status"] in ("failed", "not_workable", "proof", "cancelled"):
-        db.update_order(oid, status="queued", error=None)
-        jobs.enqueue(oid)
-    return RedirectResponse("/admin?msg=retried", status_code=303)
-
-
-ADMIN_FILE = re.compile(r"^(scene|raw)-\d+\.json$|^tactile(-viewplus|-lines)?\.pdf$|^tactile-index\.zip$|^tactile\.brf$|^src-\d+\.png$")
-
-
-@app.get("/admin/order/{oid}", response_class=HTMLResponse)
-def admin_order(request: Request, oid: str, ok=Depends(admin)):
-    o = db.one("SELECT * FROM orders WHERE id=?", oid)
-    if not o:
-        raise HTTPException(404)
-    d = jobs.order_dir(oid)
-    files = sorted(f for f in os.listdir(d) if ADMIN_FILE.match(f)) if os.path.isdir(d) else []
-    pays = db.all_("SELECT * FROM payments WHERE ref=? ORDER BY created", oid)
-    cost = ((o.get("ai_in") or 0) * config.AI_PRICE_IN + (o.get("ai_out") or 0) * config.AI_PRICE_OUT) / 1e6
-    return page(request, "admin_order.html", o=o, files=files, pays=pays, cost=cost,
-                notes=json.loads(o["notes"] or "[]"), skipped=json.loads(o.get("skipped") or "[]"),
-                status_text=STATUS_TEXT.get(o["status"], o["status"]),
-                link=f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}")
-
-
-@app.get("/admin/order/{oid}/file/{name}")
-def admin_file(oid: str, name: str, ok=Depends(admin)):
-    if not ADMIN_FILE.match(name):
-        raise HTTPException(404)
-    path = os.path.join(jobs.order_dir(oid), name)
-    if not os.path.exists(path):
-        raise HTTPException(404)
-    media = {"json": "application/json", "pdf": "application/pdf", "zip": "application/zip",
-             "brf": "text/plain", "png": "image/png"}[name.rsplit(".", 1)[1]]
-    return FileResponse(path, media_type=media, filename=name if media != "application/json" else None)
+# ------------------------------------------------------------------ admin dashboard (app/admin_routes.py)
+from app import admin_routes  # noqa: E402  (imported last: it uses the helpers above)
+app.include_router(admin_routes.router)

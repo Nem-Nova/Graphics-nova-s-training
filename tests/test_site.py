@@ -59,10 +59,18 @@ def site(tmp_path, monkeypatch):
 
     def fake_capture(pid):
         c = calls["paypal"][pid]
-        return True, c["pay"], c["custom"], {"id": pid, "status": "COMPLETED"}
+        return True, c["pay"], c["custom"], {"id": pid, "status": "COMPLETED",
+                                             "purchase_units": [{"payments": {"captures": [{"id": "CAP-" + pid}]}}]}
+
+    calls["refunds"] = []
+
+    def fake_refund(cap_id, amount_cents, note="", request_id=""):
+        calls["refunds"].append({"capture": cap_id, "amount": amount_cents, "note": note})
+        return True, f"RF{len(calls['refunds'])}", "COMPLETED", ""
 
     monkeypatch.setattr(paypal, "create_order", fake_create)
     monkeypatch.setattr(paypal, "capture", fake_capture)
+    monkeypatch.setattr(paypal, "refund", fake_refund)
     from fastapi.testclient import TestClient
     with TestClient(main.app) as client:
         yield client, jobs, calls, db
@@ -226,7 +234,7 @@ def test_admin(site):
     r = client.post("/admin/pack", headers={"origin": "https://graphics.test"}, data={"email": "school@cms.k12.nc.us", "pages": 30, "note": "PO 1234"},
                     auth=("nem", "testpass"), follow_redirects=False)
     code = r.headers["location"].split("pack_created:")[1]
-    html = client.get("/admin", auth=("nem", "testpass")).text
+    html = client.get("/admin/packs", auth=("nem", "testpass")).text
     assert code in html and "PO 1234" in html and "<caption>" in html
 
 
@@ -298,9 +306,11 @@ def test_mailed_copies_interest(site):
     assert "Thank you" in client.get("/mailed-copies?thanks=1").text
     html = client.get("/admin", auth=("nem", "testpass")).text
     h = html.replace("&#34;", '"').replace("&quot;", '"')
-    assert "Messages asking for it: 1" in h and "Weekly science diagrams" in h
+    assert "want mailed copies: 1, 1 unread" in h
     assert 'tactile copies" was chosen: 3' in h          # two beacon choices + one no-JavaScript order submit
-    assert "Different people who chose it: 1" in h
+    assert "by about 1 different people" in h
+    fb = client.get("/admin/feedback", auth=("nem", "testpass")).text
+    assert "Weekly science diagrams" in fb and "New: " in fb
     assert len(db.all_("SELECT * FROM orders WHERE email='mom@example.com'")) == 0
 
 
@@ -749,7 +759,7 @@ def test_admin_login_page_and_emailed_password_reset(site):
     r = client.post("/admin/login", data={"password": "testpass", "next": "/admin"}, headers=origin,
                     follow_redirects=False)
     assert r.status_code == 303 and "nova_admin" in r.headers["set-cookie"]
-    assert "Orders dashboard" in client.get("/admin").text
+    assert "Admin overview" in client.get("/admin").text
     client.post("/admin/logout", headers=origin)
     client.cookies.clear()
     # forgot: the link only ever goes to the owner's address
@@ -769,3 +779,151 @@ def test_admin_login_page_and_emailed_password_reset(site):
     client.cookies.clear()
     assert client.get("/admin", auth=("nem", "testpass")).status_code == 401
     assert client.get("/admin", auth=("nem", "purple tractor lamp")).status_code == 200
+
+
+
+def _admin_post(client, url, **data):
+    return client.post(url, data=data, auth=("nem", "testpass"), headers={"origin": "https://graphics.test"},
+                       follow_redirects=False)
+
+
+def _paid_by_paypal(client, jobs):
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    pid = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False).headers["location"].rsplit("/", 1)[1]
+    client.get(f"/o/{oid}/paypal-return?t={t}&token={pid}", follow_redirects=False)
+    return oid, t
+
+
+def test_admin_order_actions_and_paypal_refunds(site):
+    client, jobs, calls, db = site
+    oid, t = _paid_by_paypal(client, jobs)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "paid"
+    page = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
+    assert "Write an email to this customer" in page and "mailto:teacher@school.org?subject=" in page
+    # refund needs confirming; partial then full
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="refund", amount="2.00")
+    assert "Tick" in client.get(r.headers["location"], auth=("nem", "testpass")).text
+    _admin_post(client, f"/admin/order/{oid}/action", action="refund", amount="2.00", confirm="1", note="sorry")
+    assert calls["refunds"][-1] == {"capture": "CAP-PP0001", "amount": 200, "note": "sorry"}
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "paid" and o["refunded_cents"] == 200
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="refund", amount="9.00", confirm="1")
+    assert "between" in client.get(r.headers["location"], auth=("nem", "testpass")).text
+    _admin_post(client, f"/admin/order/{oid}/action", action="refund", confirm="1", notify="1")
+    assert calls["refunds"][-1]["amount"] == 400          # the rest, as an exact amount
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "refunded" and o["refunded_cents"] == 600
+    assert client.get(f"/o/{oid}/download?t={t}").status_code == 402     # no downloads after a refund
+    assert "Refund for your tactile graphics order" in db.one("SELECT subject FROM outbox ORDER BY id DESC LIMIT 1")["subject"]
+    # mark paid, cancel, set status, note, history
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid2)
+    _admin_post(client, f"/admin/order/{oid2}/action", action="mark_paid", note="paid by check", notify="1")
+    assert db.one("SELECT status, paid_via FROM orders WHERE id=?", oid2) == {"status": "paid", "paid_via": "admin"}
+    assert client.get(f"/o/{oid2}/download?t={t2}").status_code == 200
+    r = _admin_post(client, f"/admin/order/{oid2}/action", action="cancel")
+    assert db.one("SELECT status FROM orders WHERE id=?", oid2)["status"] == "paid"      # paid: needs the extra tick
+    _admin_post(client, f"/admin/order/{oid2}/action", action="cancel", confirm="1")
+    assert db.one("SELECT status FROM orders WHERE id=?", oid2)["status"] == "cancelled"
+    _admin_post(client, f"/admin/order/{oid2}/action", action="set_status", status="proof", note="mix-up")
+    _admin_post(client, f"/admin/order/{oid2}/action", action="note", note="school PO pending")
+    page = client.get(f"/admin/order/{oid2}", auth=("nem", "testpass")).text
+    for words in ("marked paid", "cancelled", "status changed from cancelled to proof", "school PO pending"):
+        assert words in page, words
+    _admin_post(client, f"/admin/order/{oid2}/action", action="delete_files", confirm="1")
+    assert db.one("SELECT status, email FROM orders WHERE id=?", oid2) == {"status": "deleted", "email": ""}
+    lst = client.get("/admin/orders?status=refunded", auth=("nem", "testpass")).text
+    assert oid in lst and oid2 not in lst
+
+
+def test_admin_pack_actions_and_pack_order_refund(site):
+    client, jobs, calls, db = site
+    _admin_post(client, "/admin/packs/create", email="school@x.org", pages="10", note="PO 9")
+    code = db.one("SELECT code FROM packs WHERE email='school@x.org'")["code"]
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    client.post(f"/o/{oid}/pay/pack?t={t}", data={"pack_code": code}, headers={"origin": "https://graphics.test"})
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 9
+    _admin_post(client, f"/admin/order/{oid}/action", action="refund", confirm="1")
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 10
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "refunded"
+    _admin_post(client, f"/admin/pack/{code}/action", action="set_pages", pages="25")
+    assert db.one("SELECT pages_left, pages_total FROM packs WHERE code=?", code) == {"pages_left": 25, "pages_total": 25}
+    _admin_post(client, f"/admin/pack/{code}/action", action="deactivate")
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid2)
+    client.post(f"/o/{oid2}/pay/pack?t={t2}", data={"pack_code": code}, headers={"origin": "https://graphics.test"})
+    assert db.one("SELECT status FROM orders WHERE id=?", oid2)["status"] == "proof"     # inactive pack refused
+    r = _admin_post(client, f"/admin/pack/{code}/action", action="refund", confirm="1")
+    assert "wasn" in client.get(r.headers["location"], auth=("nem", "testpass")).text  # not bought via PayPal
+    _admin_post(client, f"/admin/pack/{code}/action", action="delete", confirm="1")
+    assert db.one("SELECT status, pages_left FROM packs WHERE code=?", code) == {"status": "deleted", "pages_left": 0}
+    page = client.get(f"/admin/pack/{code}", auth=("nem", "testpass")).text
+    assert "pages left changed from 10 to 25" in page and "deleted" in page
+
+
+def test_admin_paypal_pack_partial_refund(site):
+    client, jobs, calls, db = site
+    from app import config
+    pack = next(iter(config.PACKS))
+    r = client.post("/packs/buy", data={"pack": pack, "email": "buyer@x.org"}, headers={"origin": "https://graphics.test"},
+                    follow_redirects=False)
+    pid = r.headers["location"].rsplit("/", 1)[1]
+    code = db.one("SELECT code FROM packs WHERE email='buyer@x.org'")["code"]
+    client.get(f"/packs/return?code={code}&token={pid}")
+    p = db.one("SELECT * FROM packs WHERE code=?", code)
+    assert p["status"] == "active"
+    _admin_post(client, f"/admin/pack/{code}/action", action="refund", amount="5.00", pages="2", confirm="1")
+    assert calls["refunds"][-1]["amount"] == 500
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == p["pages_left"] - 2
+    _admin_post(client, f"/admin/pack/{code}/action", action="refund", confirm="1")
+    assert db.one("SELECT status, pages_left FROM packs WHERE code=?", code) == {"status": "refunded", "pages_left": 0}
+
+
+def test_discount_codes(site):
+    client, jobs, calls, db = site
+    origin = {"origin": "https://graphics.test"}
+    _admin_post(client, "/admin/discounts/create", code="teach25", kind="percent", value="25", max_uses="1")
+    _admin_post(client, "/admin/discounts/create", code="FREEBIE", kind="amount", value="100.00")
+    _admin_post(client, "/admin/discounts/create", code="OLD", kind="percent", value="10", expires="2020-01-01")
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    client.post(f"/o/{oid}/discount?t={t}", data={"discount_code": "old"}, headers=origin)
+    assert "Approve and pay $6.00" in client.get(f"/o/{oid}?t={t}").text            # expired code ignored
+    client.post(f"/o/{oid}/discount?t={t}", data={"discount_code": "teach25"}, headers=origin)
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "Approve and pay $4.50" in page and "TEACH25" in page
+    pid = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False).headers["location"].rsplit("/", 1)[1]
+    assert calls["paypal"][pid]["amount"] == 450
+    calls["paypal"][pid]["pay"] = 450
+    client.get(f"/o/{oid}/paypal-return?t={t}&token={pid}", follow_redirects=False)
+    assert db.one("SELECT status, discount_cents FROM orders WHERE id=?", oid) == {"status": "paid", "discount_cents": 150}
+    assert db.one("SELECT uses FROM discounts WHERE code='TEACH25'")["uses"] == 1
+    # used up now; a code covering everything makes the order free
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid2)
+    client.post(f"/o/{oid2}/discount?t={t2}", data={"discount_code": "TEACH25"}, headers=origin)
+    assert "Approve and pay $6.00" in client.get(f"/o/{oid2}?t={t2}").text
+    client.post(f"/o/{oid2}/discount?t={t2}", data={"discount_code": "freebie"}, headers=origin)
+    assert "free with your code" in client.get(f"/o/{oid2}?t={t2}").text
+    client.post(f"/o/{oid2}/pay/free?t={t2}", headers=origin)
+    assert db.one("SELECT status, paid_via FROM orders WHERE id=?", oid2) == {"status": "paid", "paid_via": "discount"}
+    page = client.get("/admin/discounts", auth=("nem", "testpass")).text
+    assert "TEACH25: 25% off" in page and "Used 1 time of 1" in page and "FREEBIE: $100.00 off" in page
+    _admin_post(client, "/admin/discounts/FREEBIE/action", action="deactivate")
+    assert db.one("SELECT active FROM discounts WHERE code='FREEBIE'")["active"] == 0
+
+
+def test_feedback_read_and_claude_cost_links(site):
+    client, jobs, calls, db = site
+    client.post("/mail-interest", data={"message": "Please mail maps", "email": "a@b.org"},
+                headers={"origin": "https://graphics.test"})
+    fid = db.one("SELECT id FROM interest WHERE kind='mail_feedback'")["id"]
+    fb = client.get("/admin/feedback", auth=("nem", "testpass")).text
+    assert "Please mail maps" in fb and "Reply to a@b.org" in fb and "New: " in fb
+    _admin_post(client, f"/admin/feedback/{fid}/read")
+    assert "New: " not in client.get("/admin/feedback", auth=("nem", "testpass")).text
+    home = client.get("/admin", auth=("nem", "testpass")).text
+    assert "https://platform.claude.com/cost" in home and "Server security" not in home

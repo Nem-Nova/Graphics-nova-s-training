@@ -62,3 +62,42 @@ def capture(paypal_order_id: str):
     amount = round(float(caps[0]["amount"]["value"]) * 100) if caps else 0
     custom = caps[0].get("custom_id") if caps else pu.get("custom_id")
     return done, amount, custom or pu.get("custom_id"), j
+
+
+def capture_id(raw: dict) -> str:
+    """The capture's ID inside a captured order (needed later for refunds)."""
+    try:
+        return raw["purchase_units"][0]["payments"]["captures"][0]["id"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+def capture_id_for(paypal_order_id: str) -> str:
+    """Look the capture ID up from PayPal (for payments made before it was stored)."""
+    with _client() as c:
+        r = c.get(base() + f"/v2/checkout/orders/{paypal_order_id}", headers={"Authorization": f"Bearer {token()}"})
+        r.raise_for_status()
+        return capture_id(r.json())
+
+
+def refund(cap_id: str, amount_cents: int | None, note: str = "", request_id: str = ""):
+    """Refund a captured payment: the whole remaining amount when amount_cents is None, else that amount.
+    Returns (ok, refund_id, status, message)."""
+    body = {}
+    if amount_cents is not None:
+        body["amount"] = {"value": f"{amount_cents/100:.2f}", "currency_code": "USD"}
+    if note:
+        body["note_to_payer"] = note[:255]
+    headers = {"Authorization": f"Bearer {token()}", "Prefer": "return=representation"}
+    if request_id:
+        headers["PayPal-Request-Id"] = request_id        # safe to retry: PayPal won't refund twice
+    with _client() as c:
+        r = c.post(base() + f"/v2/payments/captures/{cap_id}/refund", json=body, headers=headers)
+    try:
+        j = r.json()
+    except ValueError:
+        j = {}
+    if r.status_code in (200, 201) and j.get("status") in ("COMPLETED", "PENDING"):
+        return True, j.get("id", ""), j["status"], ""
+    detail = (j.get("details") or [{}])[0].get("description") or j.get("message") or r.text[:200]
+    return False, "", j.get("name", f"HTTP {r.status_code}"), detail

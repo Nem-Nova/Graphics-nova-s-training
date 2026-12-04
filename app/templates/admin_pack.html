@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Admin: pack {{ p.code }}{% endblock %}
+{% block main %}
+<h1>Pack {{ p.code }}</h1>
+{% include "_admin_nav.html" %}
+<ul>
+  <li>Customer: {{ p.email or 'removed' }}{% if p.email %}. <a href="{{ email_link }}">Write an email to this customer</a>{% endif %}</li>
+  <li>Pages left: {{ p.pages_left }} of {{ p.pages_total }}</li>
+  <li>Status: {{ p.status }}; created {{ p.created|datefmt }} ({{ 'bought on the site' if p.source == 'paypal' else 'created by you' }})</li>
+  {% if pay %}<li>PayPal payment: {{ dollars(pay.amount_cents) }}{% if pay.refunded_cents %}, {{ dollars(pay.refunded_cents) }} refunded{% endif %}</li>{% endif %}
+  <li>Note: {{ p.note or 'none' }}</li>
+</ul>
+
+<h2>Actions</h2>
+<h3>Change pages left</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action">
+  <input type="hidden" name="action" value="set_pages">
+  <label for="sp-pages">Pages left</label><input type="number" id="sp-pages" name="pages" min="0" max="10000" value="{{ p.pages_left }}">
+  <label for="sp-note">Reason</label><input type="text" id="sp-note" name="note">
+  <button type="submit">Save pages left</button>
+</form>
+
+<h3>Email the customer their code</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action"><input type="hidden" name="action" value="resend"><button type="submit">Send the pack code again</button></form>
+
+{% if pay %}
+<h3>Refund</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action">
+  <input type="hidden" name="action" value="refund">
+  <label for="r-amount">Amount to refund in dollars</label>
+  <p class="hint" id="r-hint">Leave blank to refund everything still unrefunded ({{ dollars(pay.amount_cents - (pay.refunded_cents or 0)) }}); a full refund also empties the pack.</p>
+  <input type="text" id="r-amount" name="amount" inputmode="decimal" aria-describedby="r-hint">
+  <label for="r-pages">Pages to remove from the pack</label>
+  <p class="hint" id="rp-hint">For a partial refund, how many unused pages to take away. Leave blank for none (or all, on a full refund).</p>
+  <input type="text" id="r-pages" name="pages" inputmode="numeric" aria-describedby="rp-hint">
+  <label for="r-note">Note to the customer and your records</label><input type="text" id="r-note" name="note">
+  <div class="choice"><input type="checkbox" id="r-notify" name="notify" value="1" checked><label for="r-notify">Email the customer about the refund</label></div>
+  <div class="choice"><input type="checkbox" id="r-confirm" name="confirm" value="1"><label for="r-confirm">Yes, refund this pack</label></div>
+  <button type="submit">Refund</button>
+</form>
+{% endif %}
+
+<h3>Private note</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action">
+  <input type="hidden" name="action" value="note">
+  <label for="n-note">Note</label><input type="text" id="n-note" name="note" value="{{ p.note or '' }}">
+  <button type="submit">Save note</button>
+</form>
+
+{% if p.status == 'active' %}
+<h3>Deactivate</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action"><input type="hidden" name="action" value="deactivate"><p class="hint">The code stops working until you reactivate it. Pages are kept.</p><button type="submit">Deactivate pack</button></form>
+{% elif p.status == 'inactive' %}
+<h3>Reactivate</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action"><input type="hidden" name="action" value="reactivate"><button type="submit">Reactivate pack</button></form>
+{% endif %}
+
+{% if p.status != 'deleted' %}
+<h3>Delete</h3>
+<form method="post" action="/admin/pack/{{ p.code }}/action">
+  <input type="hidden" name="action" value="delete">
+  <p class="hint">The code stops working for good and its pages are set to 0. The record stays for your books. Refund first if money is owed.</p>
+  <div class="choice"><input type="checkbox" id="d-confirm" name="confirm" value="1"><label for="d-confirm">Yes, delete this pack</label></div>
+  <button type="submit">Delete pack</button>
+</form>
+{% endif %}
+
+<h2>Orders paid with this pack</h2>
+<ul>{% for u in uses %}<li><a href="/admin/order/{{ u.order_id }}">{{ u.order_id }}</a>: {{ u.pages }} page(s), {{ u.created|datefmt }}</li>{% else %}<li>None yet.</li>{% endfor %}</ul>
+{% if refunds %}<h2>Refunds</h2><ul>{% for r in refunds %}<li>{{ r.created|datefmt }}: {{ dollars(r.amount_cents or 0) }}, {{ r.status }}{% if r.note %} ({{ r.note }}){% endif %}</li>{% endfor %}</ul>{% endif %}
+<h2>History</h2>
+<ul>{% for l in log %}<li>{{ l.created|datefmt }}: {{ l.action }}{% if l.detail %} ({{ l.detail }}){% endif %}</li>{% else %}<li>No admin actions yet.</li>{% endfor %}</ul>
+{% endblock %}

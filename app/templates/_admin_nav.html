@@ -1,0 +1,13 @@
+<nav aria-label="Admin" class="admin-nav">
+  <ul>
+    <li><a href="/admin">Overview</a></li>
+    <li><a href="/admin/orders">Orders</a></li>
+    <li><a href="/admin/packs">Page packs</a></li>
+    <li><a href="/admin/discounts">Discount codes</a></li>
+    <li><a href="/admin/feedback">Mailed-copy messages</a></li>
+    <li><a href="/admin/forgot">Change password</a></li>
+  </ul>
+  <form method="post" action="/admin/logout" class="inline"><button type="submit">Log out</button></form>
+</nav>
+{% if msg %}<div class="notice" role="status">{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice bad" role="alert">{{ err }}</div>{% endif %}

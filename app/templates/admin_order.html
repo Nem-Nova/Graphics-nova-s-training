@@ -1,22 +1,110 @@
 {% extends "base.html" %}
 {% block title %}Admin: order {{ o.id }}{% endblock %}
 {% block main %}
-<p><a href="/admin">Back to all orders</a></p>
 <h1>Order {{ o.id }}</h1>
-<p class="status">{{ o.status }}: {{ status_text }}</p>
+{% include "_admin_nav.html" %}
+<p class="status">Status: {{ o.status }}. {{ status_text }}</p>
 <ul>
-  <li>Customer: <a href="mailto:{{ o.email }}">{{ o.email }}</a>{% if o.name %} ({{ o.name }}){% endif %}</li>
-  <li>Placed: {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
+  <li>Customer: {{ o.email or 'deleted' }}{% if o.name %} ({{ o.name }}){% endif %}{% if o.email %}. <a href="{{ email_link }}">Write an email to this customer</a>{% endif %}</li>
+  <li>Placed {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
   <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile pages</li>
   <li>Braille: {{ o.code }} for words, {{ o.math_code }} for math</li>
   <li>Purpose given: {{ o.purpose or 'none' }}</li>
-  <li>Price: {{ dollars(o.price_cents or 0) }}; paid by: {{ o.paid_via or 'not paid' }}{% if o.pack_code %} ({{ o.pack_code }}){% endif %}</li>
+  <li>Price {{ dollars(o.price_cents or 0) }}{% if o.discount_code %}, discount code {{ o.discount_code }} ({{ dollars(off) }} off){% endif %}; total {{ dollars(final) }}</li>
+  <li>Paid by: {{ o.paid_via or 'not paid' }}{% if o.pack_code %} (pack <a href="/admin/pack/{{ o.pack_code }}">{{ o.pack_code }}</a>){% endif %}{% if o.paid_at %} on {{ o.paid_at|datefmt }}{% endif %}{% if paid_money %}; PayPal received {{ dollars(paid_money) }}{% endif %}{% if o.refunded_cents %}; refunded {{ dollars(o.refunded_cents) }}{% endif %}</li>
   <li>Revisions: {{ o.revisions or 0 }}{% if o.feedback %}; last request: "{{ o.feedback }}"{% endif %}</li>
-  <li>Claude cost for this order: ${{ '%.3f'|format(cost) }}</li>
-  <li><a href="{{ link }}">Customer's order page</a> (what they see)</li>
+  <li>Claude cost for this order: about ${{ '%.3f'|format(cost) }}</li>
+  {% if o.token %}<li><a href="{{ link }}">Customer's order page</a> (what they see)</li>{% endif %}
 </ul>
-{% if o.status in ('failed','not_workable','proof','cancelled') %}
-<form method="post" action="/admin/order/{{ o.id }}/retry"><button type="submit">Convert again</button></form>
+
+<h2>Actions</h2>
+
+<h3>Private note</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="note">
+  <label for="n-note">Note (only you see this)</label>
+  <textarea id="n-note" name="note" rows="3">{{ o.admin_note or '' }}</textarea>
+  <button type="submit">Save note</button>
+</form>
+
+<h3>Email the customer their order link</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="resend">
+  <button type="submit">Send the order link again</button>
+</form>
+
+{% if o.status != 'paid' %}
+<h3>Mark as paid</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="mark_paid">
+  <p class="hint">For an invoice, a check, a free courtesy order, or anything paid outside the site. Unlocks the downloads.</p>
+  <label for="mp-note">Reason (for your records)</label>
+  <input type="text" id="mp-note" name="note">
+  <div class="choice"><input type="checkbox" id="mp-notify" name="notify" value="1" checked><label for="mp-notify">Email the customer their download link</label></div>
+  <button type="submit">Mark paid</button>
+</form>
+{% endif %}
+
+{% if o.status in ('paid', 'refunded') and o.paid_via in ('paypal', 'pack') %}
+<h3>Refund</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="refund">
+  {% if o.paid_via == 'paypal' %}
+  <label for="r-amount">Amount to refund in dollars</label>
+  <p class="hint" id="r-hint">Leave blank to refund everything still unrefunded ({{ dollars(paid_money - (o.refunded_cents or 0)) }}). The money goes back to the customer's PayPal account.</p>
+  <input type="text" id="r-amount" name="amount" inputmode="decimal" aria-describedby="r-hint">
+  {% else %}
+  <label for="r-pages">Pages to give back to pack {{ o.pack_code }}</label>
+  <p class="hint" id="r-hint">Leave blank to give back all {{ o.workable_pages }}.</p>
+  <input type="text" id="r-pages" name="pages" inputmode="numeric" aria-describedby="r-hint">
+  {% endif %}
+  <label for="r-note">Note to the customer and your records</label>
+  <input type="text" id="r-note" name="note">
+  <div class="choice"><input type="checkbox" id="r-notify" name="notify" value="1" checked><label for="r-notify">Email the customer about the refund</label></div>
+  <div class="choice"><input type="checkbox" id="r-confirm" name="confirm" value="1"><label for="r-confirm">Yes, refund this order</label></div>
+  <button type="submit">Refund</button>
+</form>
+{% endif %}
+
+{% if o.status not in ('cancelled', 'deleted') %}
+<h3>Cancel</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="cancel">
+  <label for="c-note">Reason</label>
+  <input type="text" id="c-note" name="note">
+  <div class="choice"><input type="checkbox" id="c-notify" name="notify" value="1"><label for="c-notify">Email the customer that it was cancelled</label></div>
+  {% if o.status == 'paid' %}<div class="choice"><input type="checkbox" id="c-confirm" name="confirm" value="1"><label for="c-confirm">Cancel even though it's paid (refund separately)</label></div>{% endif %}
+  <button type="submit">Cancel order</button>
+</form>
+{% endif %}
+
+{% if o.status in ('failed','not_workable','proof','cancelled') and o.token %}
+<h3>Convert again</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="retry">
+  <button type="submit">Convert again</button>
+</form>
+{% endif %}
+
+<h3>Change status</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="set_status">
+  <p class="hint">For fixing mix-ups. This changes only the status: no email, no payment, no refund. "queued" converts the order again.</p>
+  <label for="s-status">New status</label>
+  <select id="s-status" name="status">{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if s == o.status }}>{{ s }}</option>{% endfor %}</select>
+  <label for="s-note">Reason</label>
+  <input type="text" id="s-note" name="note">
+  <button type="submit">Change status</button>
+</form>
+
+{% if o.status != 'deleted' %}
+<h3>Delete files and customer details</h3>
+<form method="post" action="/admin/order/{{ o.id }}/action">
+  <input type="hidden" name="action" value="delete_files">
+  <p class="hint">For a customer's deletion request. Removes the uploads, finished files and contact details now. The order number and amounts stay for your books.</p>
+  <div class="choice"><input type="checkbox" id="d-confirm" name="confirm" value="1"><label for="d-confirm">Yes, delete them. This can't be undone.</label></div>
+  <button type="submit">Delete files and details</button>
+</form>
 {% endif %}
 
 {% if skipped %}<h2>Pages left out</h2>
@@ -25,14 +113,18 @@
 
 {% if o.error %}<h2>Error</h2><pre>{{ o.error }}</pre>{% endif %}
 
+<h2>History</h2>
+<ul>{% for l in log %}<li>{{ l.created|datefmt }}: {{ l.action }}{% if l.detail %} ({{ l.detail }}){% endif %}</li>{% else %}<li>No admin actions yet.</li>{% endfor %}</ul>
+
+{% if pays %}<h2>PayPal payments</h2><ul>{% for p in pays %}<li>{{ p.created|datefmt }}: {{ dollars(p.amount_cents or 0) }}, {{ p.status }}{% if p.refunded_cents %}, {{ dollars(p.refunded_cents) }} refunded{% endif %} (PayPal order {{ p.paypal_order_id }})</li>{% endfor %}</ul>{% endif %}
+{% if refunds %}<h2>Refunds</h2><ul>{% for r in refunds %}<li>{{ r.created|datefmt }}: {% if r.method == 'pack pages' %}{{ r.pages }} page(s) back to the pack{% else %}{{ dollars(r.amount_cents or 0) }} by PayPal{% endif %}, {{ r.status }}{% if r.note %} ({{ r.note }}){% endif %}</li>{% endfor %}</ul>{% endif %}
+
 {% if notes %}<h2>Notes shown to the customer</h2><ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
 {% if o.description %}<h2>Description shown to the customer</h2>{% for para in o.description.split('\n\n') %}<p>{{ para }}</p>{% endfor %}{% endif %}
 
 <h2>Files</h2>
 <p>Plan files are Claude's plan after clean-up; raw files are exactly what Claude sent back. Source images are the uploaded pages.</p>
 <ul>{% for f in files %}<li><a href="/admin/order/{{ o.id }}/file/{{ f }}">{{ f }}</a></li>{% else %}<li>No files.</li>{% endfor %}</ul>
-
-{% if pays %}<h2>Payments</h2><ul>{% for p in pays %}<li>{{ p.paypal_order_id }}: {{ dollars(p.amount_cents or 0) }}, {{ p.status }}, {{ p.created|datefmt }}</li>{% endfor %}</ul>{% endif %}
 
 {% if o.report %}<h2>Layout report</h2><pre>{{ o.report }}</pre>{% endif %}
 {% endblock %}

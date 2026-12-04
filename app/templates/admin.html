@@ -1,74 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Admin{% endblock %}
 {% block main %}
-<h1>Orders dashboard</h1>
-<form method="post" action="/admin/logout" class="inline"><button type="submit">Log out</button></form>
-<p><a href="/admin/forgot">Change admin password</a> (we email you a link)</p>
-{% if msg %}<div class="notice" role="status">{% if msg.startswith('pack_created:') %}Pack created: {{ msg.split(':',1)[1] }}{% elif msg == 'pack_invalid' %}Check the email and page count.{% elif msg == 'retried' %}Order sent back for conversion.{% endif %}</div>{% endif %}
-<p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
+<h1>Admin overview</h1>
+{% if msg and msg.startswith('pack_created:') %}{% set msg = 'Pack created: ' ~ msg.split(':',1)[1] %}{% endif %}
+{% include "_admin_nav.html" %}
+
+<h2>Needs attention</h2>
+{% if attention %}
+<ul>{% for o in attention %}<li><a href="/admin/order/{{ o.id }}">Order {{ o.id }}</a>: {{ o.status }}{% if o.status == 'proof' %}, waiting for the customer to decide about skipped pages{% elif o.status in ('queued','processing','revising') %}, stuck for over 20 minutes{% endif %}, {{ o.email or 'no email' }}</li>{% endfor %}</ul>
+{% else %}<p>Nothing needs attention.</p>{% endif %}
+
+<h2>Money</h2>
+<ul>
+  <li>PayPal payments received: {{ dollars(money.paid) }} all time, {{ dollars(money30.paid) }} in the last 30 days.</li>
+  <li>Refunded: {{ dollars(money.refunded) }} all time, {{ dollars(money30.refunded) }} in the last 30 days.</li>
+  <li>Net: {{ dollars(money.paid - money.refunded) }} all time.</li>
+  <li>Active page packs: {{ packs_active }}. <a href="/admin/packs">Manage packs</a></li>
+  <li>Active discount codes: {{ codes_active }}. <a href="/admin/discounts">Manage discount codes</a></li>
+</ul>
+
+<h2>Orders by status</h2>
+<ul>{% for s, n in counts|dictsort %}<li><a href="/admin/orders?status={{ s }}">{{ s }}: {{ n }}</a></li>{% else %}<li>No orders yet.</li>{% endfor %}</ul>
 
 <h2>Claude costs</h2>
+<p>Exact charges are in your Anthropic account: <a href="{{ cost_url }}">Cost page</a> (dollars by day and model) and
+<a href="{{ usage_url }}">Usage page</a> (tokens by model and API key). Sign in with the account that owns the site's API key.</p>
+<p>The site's own estimate, from the tokens it records:</p>
 <ul>
-  <li>All time: ${{ '%.2f'|format(ai_cost.total) }}</li>
-  <li>Last 30 days: ${{ '%.2f'|format(ai_cost.last30) }}</li>
-  <li>Average per uploaded page, including revisions: ${{ '%.3f'|format(ai_cost.per_page) }}</li>
+  <li>Last 30 days: about ${{ '%.2f'|format(ai.last30) }}; all time: about ${{ '%.2f'|format(ai.total) }}.</li>
+  <li>About ${{ '%.3f'|format(ai.per_page) }} per uploaded page, including revisions.</li>
 </ul>
 
-<h2>Demand for mailed copies</h2>
+<h2>Mailed copies</h2>
 <ul>
-  <li>Times "Mail me printed tactile copies" was chosen: {{ interest.get('mail_selected', 0) }} ({{ interest.get('mail_30d', 0) }} in the last 30 days)</li>
-  <li>Different people who chose it: {{ interest.get('mail_people', 0) }}</li>
-  <li>Messages asking for it: {{ interest.get('mail_feedback', 0) }}</li>
+  <li><a href="/admin/feedback">Messages from people who want mailed copies: {{ mail.messages }}{% if mail.unread %}, {{ mail.unread }} unread{% endif %}</a></li>
+  <li>Times "Mail me printed tactile copies" was chosen: {{ mail.chosen }} ({{ mail.chosen30 }} in the last 30 days), by about {{ mail.people }} different people.</li>
 </ul>
-<h2>Server security</h2>
-{% if hardening %}
-<ul>
-  <li>Hardening version {{ hardening.version }}, run {{ hardening.when|datefmt }}.</li>
-  <li>Steps that worked: {{ hardening.ok|join(', ') or 'none' }}.</li>
-  <li>Steps that failed: {{ hardening.failed|join(', ') or 'none' }}.</li>
-  <li>Public ports closed by the firewall: {{ hardening.now_blocked|join(', ') or 'none' }}.</li>
-  <li>SSH passwords: {{ 'still allowed (switch to keys; see the runbook)' if hardening.ssh_passwords_allowed else 'off (keys only)' }}.</li>
-  <li>Reboot needed for updates: {{ 'yes' if hardening.reboot_needed else 'no' }}.</li>
-</ul>
-{% else %}<p>Server hardening hasn't run yet.</p>{% endif %}
 
-<p>Emailing messages to info@novastraining.com: {{ 'working' if relay.paired else 'not working yet (' ~ relay.detail ~ '). Messages are still saved here.' }} Emails waiting to go out: {{ relay.pending }}.</p>
-{% if feedback %}
-<table>
-<caption>Mailed-copy requests, newest first</caption>
-<thead><tr><th scope="col">Date</th><th scope="col">Email</th><th scope="col">Message</th></tr></thead>
-<tbody>
-{% for f in feedback %}<tr><td>{{ f.created|datefmt }}</td><td>{{ f.email or 'not given' }}</td><td>{{ f.message or '' }}</td></tr>{% endfor %}
-</tbody></table>
-{% endif %}
+<h2>Email</h2>
+<p>Sending through info@novastraining.com: {{ 'working' if relay.paired else 'not working (' ~ relay.detail ~ ')' }}. Waiting to go out: {{ relay.pending }}.</p>
 
-<h2>Orders</h2>
-<table>
-<caption>Most recent orders first</caption>
-<thead><tr><th scope="col">Order</th><th scope="col">Status</th><th scope="col">Customer</th><th scope="col">Pages</th><th scope="col">Price</th><th scope="col">Paid by</th><th scope="col">Actions</th></tr></thead>
-<tbody>
-{% for o in orders %}
-<tr><th scope="row"><a href="/admin/order/{{ o.id }}">{{ o.id }}</a></th>
-<td>{{ o.status }}{% if o.error %} (error){% endif %}</td><td>{{ o.email }}</td>
-<td>{{ o.workable_pages }} of {{ o.source_pages }} in, {{ o.tactile_pages }} out</td><td>{{ dollars(o.price_cents or 0) }}</td><td>{{ o.paid_via or 'not paid' }}</td>
-<td>{% if o.status in ('failed','not_workable','proof') %}<form method="post" action="/admin/order/{{ o.id }}/retry"><button type="submit">Convert again<span class="vh"> (order {{ o.id }})</span></button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="7">No orders yet.</td></tr>{% endfor %}
-</tbody></table>
+<h2>Latest orders</h2>
+<ul>{% for o in recent %}<li><a href="/admin/order/{{ o.id }}">{{ o.id }}</a>, {{ o.created|datefmt }}, {{ o.status }}, {{ o.email or 'no email' }}</li>{% else %}<li>No orders yet.</li>{% endfor %}</ul>
+<p><a href="/admin/orders">All orders</a></p>
 
-<h2>Create a pack (for invoices or purchase orders)</h2>
-<form method="post" action="/admin/pack">
-  <label for="a-email">Customer email</label><input type="email" id="a-email" name="email">
-  <label for="a-pages">Pages</label><input type="number" id="a-pages" name="pages" min="1" max="1000" value="10">
-  <label for="a-note">Note (for example, invoice number)</label><input type="text" id="a-note" name="note">
-  <button type="submit">Create pack</button>
-</form>
-
-<h2>Active packs</h2>
-<table>
-<caption>Packs with their remaining pages</caption>
-<thead><tr><th scope="col">Code</th><th scope="col">Customer</th><th scope="col">Pages left</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
-<tbody>
-{% for p in packs %}<tr><th scope="row">{{ p.code }}</th><td>{{ p.email }}</td><td>{{ p.pages_left }} of {{ p.pages_total }}</td><td>{{ p.source }}</td><td>{{ p.note or '' }}</td></tr>
-{% else %}<tr><td colspan="5">No active packs.</td></tr>{% endfor %}
-</tbody></table>
+<h2>Recent admin actions</h2>
+<ul>{% for l in log %}<li>{{ l.created|datefmt }}: {{ l.kind }} {% if l.kind == 'order' %}<a href="/admin/order/{{ l.ref }}">{{ l.ref }}</a>{% elif l.kind == 'pack' %}<a href="/admin/pack/{{ l.ref }}">{{ l.ref }}</a>{% else %}{{ l.ref }}{% endif %}, {{ l.action }}{% if l.detail %} ({{ l.detail }}){% endif %}</li>{% else %}<li>None yet.</li>{% endfor %}</ul>
 {% endblock %}
