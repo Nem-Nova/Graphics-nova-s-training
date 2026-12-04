@@ -22,8 +22,12 @@ additional page, 10-page pack $40, 25-page pack $90 (app/config.py).
   Keys: ANTHROPIC_API_KEY, CLAUDE_MODEL, PAYPAL_ENV (sandbox|live), PAYPAL_CLIENT_ID, PAYPAL_SECRET,
   ADMIN_USER, ADMIN_PASSWORD, TEST_EMAIL, NOTIFY_EMAIL.
 - Data: SQLite database and order files in the app's DATA_DIR (see the env file).
-- Admin page: https://graphics.novastraining.com/admin (orders, retry, give a pack, mailed-copy demand,
-  Claude costs, email status).
+- Admin page: https://graphics.novastraining.com/admin (sign in: ADMIN_USER, default "nem", and ADMIN_PASSWORD).
+  Orders, give a pack, mailed-copy demand, Claude costs, email status. Each order links to
+  /admin/order/<id>: details, error, Claude's raw reply (raw-N.json) and cleaned plan (scene-N.json) for every
+  page, uploaded pages, all output files, payments, Convert again. Failure alert emails link straight there.
+- Partly converted orders: if any page is skipped, the customer must choose "continue without those pages"
+  or "cancel" before payment is allowed (orders.skipped, orders.partial_ok).
 - Health: https://graphics.novastraining.com/healthz (email relay status, emails waiting).
 
 ## How updates go live

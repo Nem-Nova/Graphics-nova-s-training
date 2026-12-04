@@ -42,6 +42,7 @@ STATUS_TEXT = {
     "paid": "Paid. Your tactile file is ready to download.",
     "not_workable": "We couldn't make a clear tactile graphic from this upload. You have not been charged.",
     "failed": "Something went wrong converting your order. Nova's Training has been notified and you have not been charged.",
+    "cancelled": "This order was cancelled. You have not been charged.",
 }
 
 
@@ -358,6 +359,7 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
     return page(request, "order.html", o=o, t=t, new=new, msg=msg, previews=previews, formats=order_formats(oid),
                 status_text=STATUS_TEXT.get(o["status"], o["status"]),
                 notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
+                skipped=json.loads(o.get("skipped") or "[]") if o["status"] == "proof" else [],
                 link=f"{config.PUBLIC_URL}/o/{oid}?t={t}")
 
 
@@ -402,11 +404,29 @@ def revise(oid: str, t: str = "", feedback: str = Form("")):
 
 
 # ------------------------------------------------------------------ paying
+def needs_decision(o) -> bool:
+    return bool(json.loads(o.get("skipped") or "[]")) and not o.get("partial_ok")
+
+
+@app.post("/o/{oid}/partial")
+def partial_choice(oid: str, t: str = "", choice: str = Form("")):
+    o = get_order(oid, t)
+    if o["status"] != "proof":
+        return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    if choice == "cancel":
+        db.update_order(oid, status="cancelled")
+        return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    db.update_order(oid, partial_ok=1)
+    return RedirectResponse(f"/o/{oid}?t={t}&msg=partial_ok", status_code=303)
+
+
 @app.post("/o/{oid}/pay/paypal")
 def pay_paypal(oid: str, t: str = ""):
     o = get_order(oid, t)
     if o["status"] != "proof":
         return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    if needs_decision(o):
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=decide_first#decide", status_code=303)
     ret = f"{config.PUBLIC_URL}/o/{oid}/paypal-return?t={t}"
     pid, url = paypal.create_order(o["price_cents"], f"Tactile graphics order {oid} ({o['workable_pages']} page(s))",
                                    f"order:{oid}", ret, f"{config.PUBLIC_URL}/o/{oid}?t={t}&msg=cancelled")
@@ -448,6 +468,8 @@ def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
     o = get_order(oid, t)
     if o["status"] != "proof":
         return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    if needs_decision(o):
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=decide_first#decide", status_code=303)
     code = pack_code.strip().upper()
     need = o["workable_pages"]
     conn = db.conn()
@@ -599,15 +621,37 @@ def admin_pack(ok=Depends(admin), email: str = Form(""), pages: int = Form(0), n
 @app.post("/admin/order/{oid}/retry")
 def admin_retry(oid: str, ok=Depends(admin)):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
-    if o and o["status"] in ("failed", "not_workable", "proof"):
+    if o and o["status"] in ("failed", "not_workable", "proof", "cancelled"):
         db.update_order(oid, status="queued", error=None)
         jobs.enqueue(oid)
     return RedirectResponse("/admin?msg=retried", status_code=303)
 
 
+ADMIN_FILE = re.compile(r"^(scene|raw)-\d+\.json$|^tactile(-viewplus|-lines)?\.pdf$|^tactile-index\.zip$|^tactile\.brf$|^src-\d+\.png$")
+
+
 @app.get("/admin/order/{oid}", response_class=HTMLResponse)
-def admin_order(oid: str, ok=Depends(admin)):
+def admin_order(request: Request, oid: str, ok=Depends(admin)):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if not o:
         raise HTTPException(404)
-    return RedirectResponse(f"/o/{oid}?t={o['token']}", status_code=303)
+    d = jobs.order_dir(oid)
+    files = sorted(f for f in os.listdir(d) if ADMIN_FILE.match(f)) if os.path.isdir(d) else []
+    pays = db.all_("SELECT * FROM payments WHERE ref=? ORDER BY created", oid)
+    cost = ((o.get("ai_in") or 0) * config.AI_PRICE_IN + (o.get("ai_out") or 0) * config.AI_PRICE_OUT) / 1e6
+    return page(request, "admin_order.html", o=o, files=files, pays=pays, cost=cost,
+                notes=json.loads(o["notes"] or "[]"), skipped=json.loads(o.get("skipped") or "[]"),
+                status_text=STATUS_TEXT.get(o["status"], o["status"]),
+                link=f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}")
+
+
+@app.get("/admin/order/{oid}/file/{name}")
+def admin_file(oid: str, name: str, ok=Depends(admin)):
+    if not ADMIN_FILE.match(name):
+        raise HTTPException(404)
+    path = os.path.join(jobs.order_dir(oid), name)
+    if not os.path.exists(path):
+        raise HTTPException(404)
+    media = {"json": "application/json", "pdf": "application/pdf", "zip": "application/zip",
+             "brf": "text/plain", "png": "image/png"}[name.rsplit(".", 1)[1]]
+    return FileResponse(path, media_type=media, filename=name if media != "application/json" else None)

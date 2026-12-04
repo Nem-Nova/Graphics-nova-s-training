@@ -14,10 +14,19 @@ def order_received(link, pages):
             "or you can check on it here:\n" + link + SIGN)
 
 
-def proof_ready(link, o):
+def _skipped_text(skipped):
+    return "\n".join(f"- Page {s['page']}: {s['reason']}" for s in skipped)
+
+
+def proof_ready(link, o, skipped=None):
     pages = o.get("workable_pages") or 0
     price = dollars(o.get("price_cents") or 0)
-    return ("Your free proof is ready.\n\n"
+    head = ""
+    if skipped:
+        head = (f"Some of your pages couldn't be converted, so they aren't in the proof:\n{_skipped_text(skipped)}\n\n"
+                "Before you pay, open your order page and tell us whether to go ahead with the other pages, or cancel. "
+                "Nothing is charged until you decide.\n\n")
+    return (head + "Your free proof is ready.\n\n"
             f"Open your order page to review every page before you pay:\n{link}\n\n"
             f"If something needs changing, describe it in plain words on that page and we'll redo it, "
             f"up to {config.MAX_REVISIONS} times at no cost.\n\n"
@@ -45,3 +54,45 @@ def pack(code, pages):
     return (f"Here is your page pack code: {code}\n\n"
             f"It's good for {pages} pages and never expires. To use it, enter the code on any proof page when you pay.\n\n"
             f"Check your balance anytime: {config.PUBLIC_URL}/packs/balance" + SIGN)
+
+
+def _hint(err: str) -> str:
+    e = err.lower()
+    if "claude api error 401" in e or "authentication" in e:
+        return "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY on the server."
+    if "credit" in e or "billing" in e:
+        return "The Anthropic account looks out of credit. Add credit at platform.claude.com, then use Convert again."
+    if "claude api error 429" in e or "claude api error 529" in e or "overloaded" in e:
+        return "Claude was busy or rate-limited. Usually fine on a retry: use Convert again."
+    if "claude api error" in e:
+        return "Claude rejected the request. The full message is below and on the admin order page."
+    if "every page failed" in e:
+        return "Every page hit a problem. Details per page are below."
+    return "An error in the conversion code. Details are below; a fix may need a code change."
+
+
+def owner_failed(o):
+    err = (o.get("error") or "").strip()
+    last = next((ln for ln in reversed(err.splitlines()) if ln.strip()), "unknown error")
+    admin = f"{config.PUBLIC_URL}/admin/order/{o['id']}"
+    cust = f"{config.PUBLIC_URL}/o/{o['id']}?t={o['token']}"
+    subject = f"Tactile order {o['id']} failed: {last[:80]}"
+    body = (f"Order {o['id']} failed during conversion. The customer was told they haven't been charged.\n\n"
+            f"Likely cause: {_hint(err)}\n\n"
+            f"Customer: {o['email']}\n"
+            f"Pages uploaded: {o.get('source_pages') or 0}\n"
+            f"Braille: {o.get('code')} words, {o.get('math_code')} math\n"
+            f"Purpose given: {o.get('purpose') or '(none)'}\n"
+            f"Revisions so far: {o.get('revisions') or 0}\n\n"
+            f"Admin page for this order (plan, Claude's raw reply, full error, Convert again):\n{admin}\n\n"
+            f"Customer's order page:\n{cust}\n\n"
+            f"Error, last lines:\n{err[-1500:]}\n")
+    return subject, body
+
+
+def owner_partial(o, skipped):
+    admin = f"{config.PUBLIC_URL}/admin/order/{o['id']}"
+    return (f"Order {o['id']} from {o['email']} converted {o.get('workable_pages') or 0} of "
+            f"{o.get('source_pages') or 0} pages. These were left out:\n{_skipped_text(skipped)}\n\n"
+            "The customer has been asked whether to go ahead with the rest or cancel; payment is blocked until "
+            f"they decide.\n\nAdmin page for this order:\n{admin}\n")

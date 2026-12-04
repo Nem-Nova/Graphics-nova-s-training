@@ -400,3 +400,58 @@ def test_area_textures_and_key():
     text = "\n".join("\n".join(p) for p in r["brf"])
     assert '%AD$ "P' in text                                  # key entry "shaded part" for the dots texture
     assert "F>M" in text                                      # and "farm" for the diagonal texture
+
+
+def _two_page_order_with_bad_page2(client, jobs, monkeypatch):
+    real = jobs.AI_READ
+
+    def flaky(path, **kw):
+        if "ai-2" in path:
+            raise RuntimeError("boom")
+        return real(path, **kw)
+    monkeypatch.setattr(jobs, "AI_READ", flaky)
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg"), os.path.join(FIX, "pythag_scan.jpg")])
+    oid, t = ids(r)
+    jobs.process(oid)
+    return oid, t
+
+
+def test_partial_order_needs_customer_decision(site, monkeypatch):
+    client, jobs, calls, db = site
+    oid, t = _two_page_order_with_bad_page2(client, jobs, monkeypatch)
+    html = client.get(f"/o/{oid}?t={t}").text
+    assert "Some pages couldn" in html and "Page 2:" in html and "Approve and pay" not in html
+    r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False)
+    assert "decide_first" in r.headers["location"]
+    mails = db.all_("SELECT to_addr, subject FROM outbox ORDER BY id")
+    assert any("couldn't convert" in m["subject"] for m in mails)
+    assert any("waiting for the customer" in m["subject"] for m in mails)
+    client.post(f"/o/{oid}/partial?t={t}", data={"choice": "continue"})
+    html = client.get(f"/o/{oid}?t={t}").text
+    assert "Approve and pay" in html
+    r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False)
+    assert "paypal" in r.headers["location"]
+
+
+def test_partial_order_cancel(site, monkeypatch):
+    client, jobs, calls, db = site
+    oid, t = _two_page_order_with_bad_page2(client, jobs, monkeypatch)
+    client.post(f"/o/{oid}/partial?t={t}", data={"choice": "cancel"})
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "cancelled"
+    assert "Order cancelled" in client.get(f"/o/{oid}?t={t}").text
+
+
+def test_admin_order_page_and_failure_email(site, monkeypatch):
+    client, jobs, calls, db = site
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
+    oid, t = ids(r)
+    jobs.process(oid)
+    assert client.get(f"/admin/order/{oid}").status_code == 401
+    html = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
+    assert "scene-1.json" in html and "tactile.pdf" in html and "Customer's order page" in html
+    assert client.get(f"/admin/order/{oid}/file/scene-1.json", auth=("nem", "testpass")).status_code == 200
+    assert client.get(f"/admin/order/{oid}/file/..%2Fx", auth=("nem", "testpass")).status_code == 404
+    from app import emails
+    db.update_order(oid, status="failed", error="Traceback...\nRuntimeError: Claude API error 401: invalid x-api-key")
+    subj, body = emails.owner_failed(db.one("SELECT * FROM orders WHERE id=?", oid))
+    assert "401" in subj and "/admin/order/" + oid in body and "API key" in body and "teacher@school.org" in body

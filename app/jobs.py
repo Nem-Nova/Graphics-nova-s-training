@@ -41,8 +41,9 @@ def _loop():
             log.error("order %s failed:\n%s", oid, traceback.format_exc())
             db.update_order(oid, status="failed", error=traceback.format_exc()[-2000:])
             o = db.one("SELECT * FROM orders WHERE id=?", oid)
-            mailer.send(config.NOTIFY_EMAIL, f"Tactile order {oid} failed",
-                        f"Order {oid} for {o and o['email']} failed during conversion. See the admin page.")
+            if o:
+                subject, body = emails.owner_failed(o)
+                mailer.send(config.NOTIFY_EMAIL, subject, body)
 
 
 def process(oid: str):
@@ -56,6 +57,7 @@ def process(oid: str):
     scenes, pdfs, notes, reports = [], [], [], []
     page_errors = []
     brf_pages = []
+    skipped = []                                   # pages left out: [{"page": n, "reason": "..."}]
     workable = 0
     for i, src in enumerate(pages, 1):
         prepared = os.path.join(d, f"ai-{i}.png")
@@ -74,6 +76,7 @@ def process(oid: str):
                 page_errors.append(f"page {i}: {traceback.format_exc()[-600:]}")
         if scene is None:
             notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
+            skipped.append({"page": i, "reason": "We had a technical problem with this page."})
             continue
         raw = scene.pop("_raw", None)
         if raw is not None:
@@ -86,6 +89,7 @@ def process(oid: str):
         scenes.append(scene)
         if scene["status"] == "not_workable" or not scene["items"]:
             notes.append(f"Page {i}: {scene.get('status_reason') or 'could not be made tactile.'}")
+            skipped.append({"page": i, "reason": scene.get("status_reason") or "It couldn't be made into a clear tactile graphic."})
             continue
         workable += 1
         try:
@@ -96,6 +100,7 @@ def process(oid: str):
             workable -= 1
             page_errors.append(f"page {i} layout: {traceback.format_exc()[-600:]}")
             notes.append(f"Page {i}: we had a technical problem with this page, so it isn't included and you won't be charged for it.")
+            skipped.append({"page": i, "reason": "We had a technical problem with this page."})
             continue
         reports.append({"page": i, **rep, **{k: res[k] for k in ("pages", "min_clearance_mm")}})
         brf_pages += res.get("brf", [])
@@ -110,7 +115,7 @@ def process(oid: str):
         db.update_order(oid, error="\n".join(page_errors)[-4000:])
     description = "\n\n".join(sc.get("description", "") for sc in scenes if sc.get("description"))
     if not pdfs:
-        db.update_order(oid, status="not_workable", description=description,
+        db.update_order(oid, status="not_workable", description=description, skipped=json.dumps(skipped),
                         status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
                         notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0)
         o = db.one("SELECT * FROM orders WHERE id=?", oid)
@@ -139,7 +144,12 @@ def process(oid: str):
     db.update_order(oid, status="proof", description=description, notes=json.dumps(notes),
                     report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
                     tactile_pages=n_tactile, price_cents=order_price_cents(workable),
-                    error=("\n".join(page_errors)[-4000:] or None))
+                    error=("\n".join(page_errors)[-4000:] or None),
+                    skipped=json.dumps(skipped) if skipped else None, partial_ok=0)
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
-    mailer.send(o["email"], "Your tactile graphics proof is ready",
-                emails.proof_ready(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}", o))
+    mailer.send(o["email"], "Your tactile graphics proof is ready" if not skipped else
+                "Your proof is ready: please check the pages we couldn't convert",
+                emails.proof_ready(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}", o, skipped))
+    if skipped:
+        mailer.send(config.NOTIFY_EMAIL, f"Tactile order {oid}: {len(skipped)} of {len(pages)} pages skipped, "
+                    f"waiting for the customer", emails.owner_partial(o, skipped))

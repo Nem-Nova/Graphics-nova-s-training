@@ -9,8 +9,10 @@
   'pack_unknown': 'That pack code was not found. Check the code and try again.',
   'pack_short': 'That pack does not have enough pages left for this order.',
   'empty_feedback': 'Please describe what you would like changed.',
-  'revision_limit': 'This order has reached the limit of ' ~ config.MAX_REVISIONS ~ ' revisions. Please start a new order or contact us.'} %}
-{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid',) }}" role="alert">{{ messages[msg] }}</div>{% endif %}
+  'revision_limit': 'This order has reached the limit of ' ~ config.MAX_REVISIONS ~ ' revisions. Please start a new order or contact us.',
+  'decide_first': 'Please tell us below whether to continue without the pages we could not convert.',
+  'partial_ok': 'Thanks. You can now approve and pay for the converted pages.'} %}
+{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid', 'partial_ok') }}" role="alert">{{ messages[msg] }}</div>{% endif %}
 
 <div id="status" role="status" aria-live="polite" class="status" data-status="{{ o.status }}"
      data-url="/o/{{ o.id }}/status.json?t={{ t }}">{{ status_text }}</div>
@@ -37,6 +39,17 @@
 {% for p in previews %}<li><img src="/o/{{ o.id }}/preview/{{ p }}?t={{ t }}" alt="Preview of tactile page {{ loop.index }} of {{ previews|length }}" width="306" height="396"></li>{% endfor %}
 </ul>
 
+{% if skipped and not o.partial_ok %}
+<h2 id="decide">Some pages couldn't be converted</h2>
+<p>These pages aren't in your proof:</p>
+<ul>{% for s in skipped %}<li>Page {{ s.page }}: {{ s.reason }}</li>{% endfor %}</ul>
+<p>Do you still want the other {{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} for {{ dollars(o.price_cents) }}? Nothing is charged until you choose.</p>
+<form method="post" action="/o/{{ o.id }}/partial?t={{ t }}">
+  <button type="submit" name="choice" value="continue">Yes, continue without page{{ 's' if skipped|length != 1 }} {{ skipped|map(attribute='page')|join(', ') }}</button>
+  <button type="submit" name="choice" value="cancel">No, cancel this order</button>
+</form>
+<p>You can also ask for changes below; describing a skipped page often helps, for example "page 2 is a map of Ohio, keep just the rivers".</p>
+{% else %}
 <h2>Approve and pay {{ dollars(o.price_cents) }}</h2>
 <form method="post" action="/o/{{ o.id }}/pay/paypal?t={{ t }}">
   <button type="submit">Approve and pay with PayPal</button>
@@ -48,6 +61,7 @@
   <input type="text" id="pack_code" name="pack_code" autocomplete="off" aria-describedby="pack-hint">
   <button type="submit">Approve and use pack</button>
 </form>
+{% endif %}
 
 <h2>Request changes</h2>
 {% if o.revisions < config.MAX_REVISIONS %}
@@ -63,6 +77,10 @@
 <h2>Download</h2>
 <p>Pick the file for what you'll print on. All of them are included in your order.</p>
 {% include "_downloads.html" %}
+
+{% elif o.status == 'cancelled' %}
+<h2>Order cancelled</h2>
+<p>You weren't charged. <a href="/">Start a new order</a> whenever you're ready.</p>
 
 {% elif o.status in ('not_workable', 'failed') %}
 <h2>What happened</h2>

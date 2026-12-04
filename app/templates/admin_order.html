@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Admin: order {{ o.id }}{% endblock %}
+{% block main %}
+<p><a href="/admin">Back to all orders</a></p>
+<h1>Order {{ o.id }}</h1>
+<p class="status">{{ o.status }}: {{ status_text }}</p>
+<ul>
+  <li>Customer: <a href="mailto:{{ o.email }}">{{ o.email }}</a>{% if o.name %} ({{ o.name }}){% endif %}</li>
+  <li>Placed: {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
+  <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile pages</li>
+  <li>Braille: {{ o.code }} for words, {{ o.math_code }} for math</li>
+  <li>Purpose given: {{ o.purpose or 'none' }}</li>
+  <li>Price: {{ dollars(o.price_cents or 0) }}; paid by: {{ o.paid_via or 'not paid' }}{% if o.pack_code %} ({{ o.pack_code }}){% endif %}</li>
+  <li>Revisions: {{ o.revisions or 0 }}{% if o.feedback %}; last request: "{{ o.feedback }}"{% endif %}</li>
+  <li>Claude cost for this order: ${{ '%.3f'|format(cost) }}</li>
+  <li><a href="{{ link }}">Customer's order page</a> (what they see)</li>
+</ul>
+{% if o.status in ('failed','not_workable','proof','cancelled') %}
+<form method="post" action="/admin/order/{{ o.id }}/retry"><button type="submit">Convert again</button></form>
+{% endif %}
+
+{% if skipped %}<h2>Pages left out</h2>
+<ul>{% for s in skipped %}<li>Page {{ s.page }}: {{ s.reason }}</li>{% endfor %}</ul>
+<p>Customer decision: {{ 'continue without them' if o.partial_ok else ('cancelled' if o.status == 'cancelled' else 'waiting') }}</p>{% endif %}
+
+{% if o.error %}<h2>Error</h2><pre>{{ o.error }}</pre>{% endif %}
+
+{% if notes %}<h2>Notes shown to the customer</h2><ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+{% if o.description %}<h2>Description shown to the customer</h2>{% for para in o.description.split('\n\n') %}<p>{{ para }}</p>{% endfor %}{% endif %}
+
+<h2>Files</h2>
+<p>Plan files are Claude's plan after clean-up; raw files are exactly what Claude sent back. Source images are the uploaded pages.</p>
+<ul>{% for f in files %}<li><a href="/admin/order/{{ o.id }}/file/{{ f }}">{{ f }}</a></li>{% else %}<li>No files.</li>{% endfor %}</ul>
+
+{% if pays %}<h2>Payments</h2><ul>{% for p in pays %}<li>{{ p.paypal_order_id }}: {{ dollars(p.amount_cents or 0) }}, {{ p.status }}, {{ p.created|datefmt }}</li>{% endfor %}</ul>{% endif %}
+
+{% if o.report %}<h2>Layout report</h2><pre>{{ o.report }}</pre>{% endif %}
+{% endblock %}
