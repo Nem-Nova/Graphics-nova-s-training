@@ -2,6 +2,8 @@
 {% block title %}Admin{% endblock %}
 {% block main %}
 <h1>Orders dashboard</h1>
+<form method="post" action="/admin/logout" class="inline"><button type="submit">Log out</button></form>
+<p><a href="/admin/forgot">Change admin password</a> (we email you a link)</p>
 {% if msg %}<div class="notice" role="status">{% if msg.startswith('pack_created:') %}Pack created: {{ msg.split(':',1)[1] }}{% elif msg == 'pack_invalid' %}Check the email and page count.{% elif msg == 'retried' %}Order sent back for conversion.{% endif %}</div>{% endif %}
 <p>Total captured payments: {{ dollars(revenue) }}. Orders shown: {{ orders|length }}.</p>
 

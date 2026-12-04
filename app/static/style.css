@@ -96,7 +96,7 @@ legend, label { font-weight:600; color:var(--ink); }
 .indent { margin-left:2rem; }
 .tag { display:inline-block; font-size:.8rem; font-weight:600; padding:.1rem .55rem; border-radius:999px; background:#d7f5e3; color:#0b5d2e; margin-left:.35rem; }
 .tag.soon { background:#fff1cc; color:#6b4a00; }
-input[type=text], input[type=email], input[type=number], textarea, input[type=file], select { display:block; width:100%; font:inherit; padding:.65rem .75rem; border:2px solid #6b7280; border-radius:6px; margin-top:.3rem; background:#fff; color:var(--ink); }
+input[type=text], input[type=email], input[type=password], input[type=number], textarea, input[type=file], select { display:block; width:100%; font:inherit; padding:.65rem .75rem; border:2px solid #6b7280; border-radius:6px; margin-top:.3rem; background:#fff; color:var(--ink); }
 input[type=radio], input[type=checkbox] { width:1.3rem; height:1.3rem; margin-top:.3rem; flex:none; accent-color:var(--blue); }
 .hint { color:#4b5563; margin:.2rem 0; font-size:.95rem; }
 .error { color:var(--bad); font-weight:600; margin:.2rem 0; } .has-error input, .has-error textarea { border-color:var(--bad); }

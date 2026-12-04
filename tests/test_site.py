@@ -221,7 +221,7 @@ def test_page_pack_purchase_and_use(site):
 
 def test_admin(site):
     client, jobs, calls, db = site
-    assert client.get("/admin").status_code == 401
+    assert client.get("/admin", follow_redirects=False).status_code == 303
     assert client.get("/admin", auth=("nem", "wrong")).status_code == 401
     r = client.post("/admin/pack", headers={"origin": "https://graphics.test"}, data={"email": "school@cms.k12.nc.us", "pages": 30, "note": "PO 1234"},
                     auth=("nem", "testpass"), follow_redirects=False)
@@ -458,7 +458,7 @@ def test_admin_order_page_and_failure_email(site, monkeypatch):
     r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")])
     oid, t = ids(r)
     jobs.process(oid)
-    assert client.get(f"/admin/order/{oid}").status_code == 401
+    assert client.get(f"/admin/order/{oid}", follow_redirects=False).status_code == 303
     html = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
     assert "scene-1.json" in html and "tactile.pdf" in html and "Customer's order page" in html
     assert client.get(f"/admin/order/{oid}/file/scene-1.json", auth=("nem", "testpass")).status_code == 200
@@ -735,3 +735,37 @@ def test_retention_schedule(site):
     db.run("UPDATE orders SET paid_at=? WHERE id=?", _t.time() - 366 * day, paid)
     retention.run_once()
     assert db.one("SELECT email FROM orders WHERE id=?", paid)["email"] == ""
+
+
+def test_admin_login_page_and_emailed_password_reset(site):
+    client, jobs, calls, db = site
+    from app import config
+    origin = {"origin": "https://graphics.test"}
+    # a browser without a login is sent to the login page (no pop-up)
+    r = client.get("/admin", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/admin/login")
+    assert "Forgot your password?" in client.get("/admin/login").text
+    assert client.post("/admin/login", data={"password": "nope"}, headers=origin).status_code == 401
+    r = client.post("/admin/login", data={"password": "testpass", "next": "/admin"}, headers=origin,
+                    follow_redirects=False)
+    assert r.status_code == 303 and "nova_admin" in r.headers["set-cookie"]
+    assert "Orders dashboard" in client.get("/admin").text
+    client.post("/admin/logout", headers=origin)
+    client.cookies.clear()
+    # forgot: the link only ever goes to the owner's address
+    r = client.post("/admin/forgot", headers=origin)
+    assert "on its way" in r.text
+    mail = db.one("SELECT * FROM outbox ORDER BY id DESC LIMIT 1")
+    assert mail["to_addr"] == config.NOTIFY_EMAIL
+    k = re.search(r"/admin/reset\?k=(\S+)", mail["body"]).group(1)
+    assert "expired" in client.get("/admin/reset?k=wrong").text
+    r = client.post("/admin/reset", data={"k": k, "password": "short", "again": "short"}, headers=origin)
+    assert "at least 12" in r.text
+    r = client.post("/admin/reset", data={"k": k, "password": "purple tractor lamp", "again": "purple tractor lamp"},
+                    headers=origin, follow_redirects=False)
+    assert r.status_code == 303 and "nova_admin" in r.headers["set-cookie"]
+    # the link works once; the old password no longer works; the new one does
+    assert "expired" in client.get(f"/admin/reset?k={k}").text
+    client.cookies.clear()
+    assert client.get("/admin", auth=("nem", "testpass")).status_code == 401
+    assert client.get("/admin", auth=("nem", "purple tractor lamp")).status_code == 200

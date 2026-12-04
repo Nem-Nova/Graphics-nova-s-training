@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Choose a new admin password{% endblock %}
+{% block main %}
+<h1>Choose a new admin password</h1>
+{% if not valid %}
+<div class="notice bad" role="alert">This reset link has expired or was already used.</div>
+<p><a href="/admin/forgot">Get a new reset link</a></p>
+{% else %}
+{% if error %}<div class="notice bad" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/admin/reset">
+  <input type="hidden" name="k" value="{{ k }}">
+  <div class="field">
+    <label for="password">New password</label>
+    <p class="hint" id="pw-hint">At least 12 characters. A few unrelated words works well, and your password manager can save it.</p>
+    <input type="password" id="password" name="password" autocomplete="new-password" aria-describedby="pw-hint" required minlength="12">
+  </div>
+  <div class="field">
+    <label for="again">Type it again</label>
+    <input type="password" id="again" name="again" autocomplete="new-password" required minlength="12">
+  </div>
+  <button type="submit">Save and log in</button>
+</form>
+{% endif %}
+{% endblock %}

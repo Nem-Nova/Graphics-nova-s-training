@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, emails, jobs, mailer, paypal, security, retention
+from app import config, db, emails, jobs, mailer, paypal, security, retention, adminauth
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
@@ -100,23 +100,107 @@ def get_order(oid: str, t: str, request: Request | None = None):
     return o
 
 
+def _admin_failed(ip: str):
+    n = security.record("admin", ip, security.ADMIN_WINDOW)
+    logging.warning("admin login failed from %s (%d in 15 min)", ip, n)
+    if n == security.ADMIN_FAILS:
+        mailer.send(config.NOTIFY_EMAIL, "Admin login blocked on graphics.novastraining.com",
+                    f"{n} wrong admin passwords from {ip} in 15 minutes. That address is blocked for 15 minutes. "
+                    "If this wasn't you, nothing is needed. If it keeps happening, reset the password from "
+                    f"{config.PUBLIC_URL}/admin/forgot.")
+
+
 def admin(request: Request, creds: HTTPBasicCredentials | None = Depends(basic_auth)):
+    """Logged-in admin session (login page), or a username and password sent with the request (scripts)."""
+    if adminauth.session_ok(request.cookies.get(adminauth.SESSION_COOKIE, "")):
+        return True
     ip = client_ip(request)
     if security.too_many("admin", ip, security.ADMIN_FAILS, security.ADMIN_WINDOW):
         raise HTTPException(429, "Too many wrong passwords. Wait 15 minutes and try again.")
-    ok = bool(creds) and bool(config.ADMIN_PASSWORD) and hmac.compare_digest(creds.username, config.ADMIN_USER) \
-        and hmac.compare_digest(creds.password, config.ADMIN_PASSWORD)
-    if not ok:
-        if creds:                                         # a wrong password, not just the first prompt
-            n = security.record("admin", ip, security.ADMIN_WINDOW)
-            logging.warning("admin login failed from %s (%d in 15 min)", ip, n)
-            if n == security.ADMIN_FAILS:
-                mailer.send(config.NOTIFY_EMAIL, "Admin login blocked on graphics.novastraining.com",
-                            f"{n} wrong admin passwords from {ip} in 15 minutes. That address is blocked for 15 "
-                            "minutes. If this wasn't you, nothing is needed; if it keeps happening, change "
-                            "ADMIN_PASSWORD.")
-        raise HTTPException(401, "Admin login required", headers={"WWW-Authenticate": "Basic"})
-    return True
+    if creds:
+        if hmac.compare_digest(creds.username, config.ADMIN_USER) and adminauth.password_ok(creds.password):
+            return True
+        _admin_failed(ip)
+        raise HTTPException(401, "Wrong admin password.")
+    if request.method == "GET":                     # a browser: send it to the login page
+        raise HTTPException(303, headers={"Location": f"/admin/login?next={request.url.path}"})
+    raise HTTPException(401, "Please log in.")
+
+
+def _safe_next(nxt: str) -> str:
+    return nxt if re.fullmatch(r"/admin(/[A-Za-z0-9/_.-]*)?", nxt or "") else "/admin"
+
+
+def _login_response(nxt: str, request: Request):
+    r = RedirectResponse(_safe_next(nxt), status_code=303)
+    r.set_cookie(adminauth.SESSION_COOKIE, adminauth.new_session(), max_age=adminauth.SESSION_HOURS * 3600,
+                 httponly=True, samesite="strict", path="/admin",
+                 secure=request.url.scheme == "https")
+    return r
+
+
+@app.get("/admin/login", response_class=HTMLResponse)
+def admin_login_page(request: Request, next: str = "/admin", msg: str = ""):
+    return page(request, "admin_login.html", next=_safe_next(next), msg=msg, error="")
+
+
+@app.post("/admin/login")
+def admin_login(request: Request, password: str = Form(""), next: str = Form("/admin")):
+    ip = client_ip(request)
+    if security.too_many("admin", ip, security.ADMIN_FAILS, security.ADMIN_WINDOW):
+        return page(request, "admin_login.html", status=429, next=_safe_next(next), msg="",
+                    error="Too many wrong passwords. Wait 15 minutes, or reset your password.")
+    if adminauth.password_ok(password):
+        return _login_response(next, request)
+    _admin_failed(ip)
+    return page(request, "admin_login.html", status=401, next=_safe_next(next), msg="",
+                error="That password isn't right. Try again, or reset it.")
+
+
+@app.post("/admin/logout")
+def admin_logout():
+    r = RedirectResponse("/admin/login?msg=out", status_code=303)
+    r.delete_cookie(adminauth.SESSION_COOKIE, path="/admin")
+    return r
+
+
+@app.get("/admin/forgot", response_class=HTMLResponse)
+def admin_forgot_page(request: Request):
+    return page(request, "admin_forgot.html", sent=False)
+
+
+@app.post("/admin/forgot", response_class=HTMLResponse)
+def admin_forgot(request: Request):
+    ip = client_ip(request)
+    # at most 3 reset emails an hour from one address and 6 an hour overall
+    if security.record("reset", ip, 3600) <= 3 and security.record("reset", "all", 3600) <= 6:
+        link = f"{config.PUBLIC_URL}/admin/reset?k={adminauth.new_reset_token()}"
+        mailer.send(config.NOTIFY_EMAIL, "Reset your tactile graphics admin password",
+                    "Someone asked to reset the admin password for graphics.novastraining.com.\n\n"
+                    f"To choose a new password, open this link within {adminauth.RESET_MINUTES} minutes:\n{link}\n\n"
+                    "If this wasn't you, ignore this email. Your password stays the same.")
+        logging.warning("admin password reset requested from %s", ip)
+    return page(request, "admin_forgot.html", sent=True)
+
+
+@app.get("/admin/reset", response_class=HTMLResponse)
+def admin_reset_page(request: Request, k: str = ""):
+    return page(request, "admin_reset.html", k=k, valid=adminauth.reset_token_ok(k), error="")
+
+
+@app.post("/admin/reset")
+def admin_reset(request: Request, k: str = Form(""), password: str = Form(""), again: str = Form("")):
+    if not adminauth.reset_token_ok(k):
+        security.record("guess", client_ip(request), security.GUESS_WINDOW)
+        return page(request, "admin_reset.html", status=400, k="", valid=False, error="")
+    problem = adminauth.password_problem(password, again)
+    if problem:
+        return page(request, "admin_reset.html", status=400, k=k, valid=True, error=problem)
+    adminauth.set_password(password)
+    mailer.send(config.NOTIFY_EMAIL, "Your tactile graphics admin password was changed",
+                "The admin password for graphics.novastraining.com was just changed. If this wasn't you, reset it "
+                f"again now at {config.PUBLIC_URL}/admin/forgot and check your email account's security.")
+    return _login_response("/admin", request)
 
 
 # ------------------------------------------------------------------ ordering

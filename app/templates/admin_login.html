@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Admin login{% endblock %}
+{% block main %}
+<h1>Admin login</h1>
+{% if msg == 'out' %}<div class="notice" role="status">You're logged out.</div>{% endif %}
+{% if error %}<div class="notice bad" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/admin/login">
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="field">
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+  </div>
+  <button type="submit">Log in</button>
+</form>
+<p><a href="/admin/forgot">Forgot your password?</a></p>
+{% endblock %}
