@@ -29,12 +29,22 @@ def start():
     _started = True
     for o in db.all_("SELECT id FROM orders WHERE status IN ('queued','processing','revising')"):
         _q.put(o["id"])
-    threading.Thread(target=_loop, daemon=True, name="converter").start()
+    for i in range(max(1, config.WORKERS)):          # several orders convert at once
+        threading.Thread(target=_loop, daemon=True, name=f"converter-{i}").start()
+
+
+_active = set()
+_active_lock = threading.Lock()
 
 
 def _loop():
     while True:
         oid = _q.get()
+        with _active_lock:                     # never convert the same order in two workers at once
+            if oid in _active:
+                threading.Timer(15, _q.put, args=(oid,)).start()
+                continue
+            _active.add(oid)
         try:
             process(oid)
         except Exception:
@@ -44,6 +54,9 @@ def _loop():
             if o:
                 subject, body = emails.owner_failed(o)
                 mailer.send(config.NOTIFY_EMAIL, subject, body)
+        finally:
+            with _active_lock:
+                _active.discard(oid)
 
 
 def process(oid: str):

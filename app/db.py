@@ -39,6 +39,8 @@ def conn():
         for col in ("ai_in", "ai_out", "partial_ok"):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} INTEGER DEFAULT 0")
+        if "ip" not in ocols:
+            c.execute("ALTER TABLE orders ADD COLUMN ip TEXT")
         if "skipped" not in ocols:
             c.execute("ALTER TABLE orders ADD COLUMN skipped TEXT")
         if "to_addr" not in [r[1] for r in c.execute("PRAGMA table_info(outbox)")]:

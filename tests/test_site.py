@@ -514,3 +514,18 @@ def test_crowded_labels_never_dropped():
         except RuntimeError:
             raise AssertionError(f"label {i} was dropped")
     assert len(p.key) == len(set(l for l, _ in p.key))      # no orphan or duplicate key letters
+
+
+def test_free_proof_limits(site, monkeypatch):
+    client, jobs, calls, db = site
+    from app import config
+    monkeypatch.setattr(config, "FREE_PAGES_PER_DAY", 2)
+    for _ in range(2):
+        assert upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="p@q.org").status_code == 303
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="p@q.org")
+    assert r.status_code == 400 and "limit of 2 pages of free proofs" in r.text
+    monkeypatch.setattr(config, "FREE_PAGES_PER_DAY", 100)
+    monkeypatch.setattr(config, "DAILY_PAGE_CAP", 2)
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="new@x.org")
+    assert r.status_code == 400 and "very busy" in r.text
+    assert any("daily page cap" in m["subject"] for m in db.all_("SELECT subject FROM outbox"))

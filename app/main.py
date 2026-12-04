@@ -308,6 +308,33 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
     return n
 
 
+_cap_alerted = {"day": ""}
+
+
+def page_limits(n: int, email: str, ip: str) -> str:
+    """'' if this upload may go ahead, else a message for the customer."""
+    if config.TEST_EMAIL and email.lower() == config.TEST_EMAIL:
+        return ""
+    since = time.time() - 86400
+    total = db.one("SELECT COALESCE(SUM(source_pages),0) AS n FROM orders WHERE created>?", since)["n"]
+    if total + n > config.DAILY_PAGE_CAP:
+        day = time.strftime("%Y-%m-%d")
+        if _cap_alerted["day"] != day:
+            _cap_alerted["day"] = day
+            mailer.send(config.NOTIFY_EMAIL, "Tactile graphics: daily page cap reached",
+                        f"New uploads are paused: {total} pages were converted in the last 24 hours, and the cap "
+                        f"is {config.DAILY_PAGE_CAP} (DAILY_PAGE_CAP on the server). Raise it with set-secret.sh "
+                        f"if this is real demand.\n\nAdmin: {config.PUBLIC_URL}/admin\n")
+        return ("We're very busy right now and can't take new uploads for a few hours. Please try again later, "
+                "or email info@novastraining.com.")
+    unpaid = db.one("SELECT COALESCE(SUM(source_pages),0) AS n FROM orders WHERE created>? AND status!='paid' "
+                    "AND (ip=? OR lower(email)=lower(?))", since, ip, email)["n"]
+    if unpaid + n > config.FREE_PAGES_PER_DAY:
+        return (f"You've reached today's limit of {config.FREE_PAGES_PER_DAY} pages of free proofs. Pay for an "
+                "earlier proof, or try again tomorrow. Schools that need more can email info@novastraining.com.")
+    return ""
+
+
 def normalise_picture(data: bytes):
     """Any uploaded picture -> upright RGB on white. Phones store rotation in EXIF; web diagrams are often
     transparent PNGs, whose see-through background must become white, not black."""
@@ -358,6 +385,12 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         except ValueError as e:
             errors.append(("files", str(e)))
             import shutil; shutil.rmtree(d, ignore_errors=True)
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    if not errors:
+        limit_msg = page_limits(n, email.strip(), ip)
+        if limit_msg:
+            errors.append(("files", limit_msg))
+            import shutil; shutil.rmtree(d, ignore_errors=True)
     if errors:
         return index_page(request, status=400, errors=errors, form=form)
     token = secrets.token_urlsafe(18)
@@ -365,6 +398,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)
               VALUES(?,?,?,?,?,?,?,?,?,?,?)""", oid, token, email.strip(), name.strip()[:100], now, now,
            "queued", code, math_code, purpose.strip()[:1500], n)
+    db.run("UPDATE orders SET ip=? WHERE id=?", ip[:64], oid)
     jobs.enqueue(oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={token}"
     n_pages = (db.one("SELECT source_pages FROM orders WHERE id=?", oid) or {}).get("source_pages") or 0

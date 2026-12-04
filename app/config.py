@@ -20,6 +20,10 @@ TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()
 
 MAX_UPLOAD_MB = 150
 MAX_SOURCE_PAGES = 40
+# Free proofs cost Claude credit: cap unpaid pages per visitor/email per day, and all pages site-wide per day.
+FREE_PAGES_PER_DAY = int(os.environ.get("FREE_PAGES_PER_DAY", "60"))
+DAILY_PAGE_CAP = int(os.environ.get("DAILY_PAGE_CAP", "600"))
+WORKERS = int(os.environ.get("WORKERS", "2"))
 BIG_ORDER_PAGES = 9          # orders this size or larger get a "we're working on it" email
 MAX_REVISIONS = 3
 
