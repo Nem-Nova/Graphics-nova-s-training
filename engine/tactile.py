@@ -123,7 +123,7 @@ class Page:
         text may be a string or a ready list of braille cells."""
         cells = self._cells(text)
         w, h = braille_size(cells)
-        for dist in (8, 12, 16, 22, 30, 40, 55):
+        for dist in (8, 12, 16, 22, 30, 40, 55, 70):
             for ang in range(0, 360, 20):
                 cx = ax + dist*math.cos(math.radians(ang))
                 cy = ay + dist*math.sin(math.radians(ang))
@@ -145,16 +145,38 @@ class Page:
                 else:
                     self.place_text(cells, x, y)
                 return True
-        # fallback: key letter at anchor, full text listed at bottom
+        # fallback: key letter near the anchor, full text listed in the key
         letter = "abcdefghijklmnopqrstuvwxyz"[len(self.key) % 26]
-        self.key.append((letter, cells))
-        kw, kh = braille_size(self.tr(letter))   # a lone letter gets a grade 1 indicator
-        for dist in (5, 7, 9, 12, 15, 19):
+        kcells = self.tr(letter)                 # a lone letter gets a grade 1 indicator
+        kw, kh = braille_size(kcells)
+        for dist in (5, 7, 9, 12, 15, 19):       # right next to the anchor, no leader needed
             for ang in range(0, 360, 15):
                 x = ax + dist*math.cos(math.radians(ang)) - kw/2
                 y = ay + dist*math.sin(math.radians(ang)) - kh/2
                 if self.box_clear(x, y, kw, kh):
+                    self.key.append((letter, cells))
                     self.place_text(letter, x, y); return False
+        # further out on a leader line; last resort, a leader that crosses other lines (better than
+        # dropping the label: a missing label is missing information)
+        for allow_cross in (False, True):
+            for dist in (24, 30, 38, 48, 60, 75, 90):
+                for ang in range(0, 360, 10):
+                    x = ax + dist*math.cos(math.radians(ang)) - kw/2
+                    y = ay + dist*math.sin(math.radians(ang)) - kh/2
+                    if not self.box_clear(x, y, kw, kh):
+                        continue
+                    ex, ey = min(max(ax, x), x+kw), min(max(ay, y), y+kh)
+                    vx, vy = ax-ex, ay-ey
+                    L = math.hypot(vx, vy)
+                    sx, sy = ex + vx/L*CLEAR, ey + vy/L*CLEAR
+                    tx, ty = ax - vx/L*1.5, ay - vy/L*1.5
+                    if not allow_cross and self._segment_hits((sx, sy), (tx, ty), ignore=(ax, ay)):
+                        continue
+                    self.key.append((letter, cells))
+                    self.place_text(letter, x, y)
+                    self.add([(sx, sy), (tx, ty)], width=0.8)
+                    self.leaders.add(len(self.strokes)-1)
+                    return False
         raise RuntimeError("no room for a label - needs human review")
 
     def _segment_hits(self, a, b, ignore=None):

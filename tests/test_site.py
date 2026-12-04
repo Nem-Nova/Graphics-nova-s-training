@@ -502,3 +502,15 @@ def test_transparent_png_and_rotated_photo_become_upright_on_white():
     exif = ph.getexif(); exif[0x0112] = 6                   # "rotate 90" flag, as phones write it
     b = _io.BytesIO(); ph.save(b, "JPEG", exif=exif)
     assert normalise_picture(b.getvalue()).size == (100, 300)
+
+
+def test_crowded_labels_never_dropped():
+    from engine.tactile import Page
+    p = Page("t")
+    # a dense cluster: 24 labels all anchored within a 20 mm square
+    for i in range(24):
+        try:
+            p.label(f"label {i}", 100 + (i % 5) * 4, 120 + (i // 5) * 4)
+        except RuntimeError:
+            raise AssertionError(f"label {i} was dropped")
+    assert len(p.key) == len(set(l for l, _ in p.key))      # no orphan or duplicate key letters
