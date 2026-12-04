@@ -159,11 +159,16 @@ journal_limits() {
 }
 
 nginx_hardening() {
-  local site=/etc/nginx/sites-available/graphics.novastraining.com backup=/root/nginx-before-hardening
+  local backup=/root/nginx-before-hardening site
+  # the enabled nginx file that serves graphics.novastraining.com, whatever it is called
+  site=$(grep -lE 'server_name[^;]*graphics\.novastraining\.com' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | head -1)
+  [ -n "$site" ] && site=$(readlink -f "$site")
+  [ -n "$site" ] || { echo "no nginx file for graphics.novastraining.com found"; return 1; }
+  echo "graphics nginx file: $site"
   rm -rf "$backup"; cp -a /etc/nginx "$backup"
   {
     echo "# Added by nova-graphics harden.sh"
-    grep -rqs '^[[:space:]]*server_tokens' /etc/nginx/nginx.conf /etc/nginx/conf.d /etc/nginx/sites-enabled \
+    grep -rqs --exclude=90-nova-hardening.conf '^[[:space:]]*server_tokens' /etc/nginx/nginx.conf /etc/nginx/conf.d /etc/nginx/sites-enabled \
       || echo "server_tokens off;"
     echo '# graphics site: request limits per visitor address (form posts are limited more tightly)'
     echo 'map $request_method $ng_post_key { POST $binary_remote_addr; default ""; }'
@@ -174,7 +179,7 @@ nginx_hardening() {
   } > /etc/nginx/conf.d/90-nova-hardening.conf
   if [ -f "$site" ] && ! grep -q 'nova-hardening' "$site"; then
     # server-level lines only (they also land in the plain-HTTP redirect block, harmlessly)
-    sed -i '/server_name graphics.novastraining.com;/a\    # nova-hardening\n    access_log /var/log/nginx/graphics.access.log ng_noquery;\n    limit_req zone=ng_site burst=60 nodelay;\n    limit_req zone=ng_post burst=20 nodelay;\n    limit_req_status 429;' "$site"
+    sed -i -E '/server_name[^;]*graphics\.novastraining\.com[^;]*;/a\    # nova-hardening\n    access_log /var/log/nginx/graphics.access.log ng_noquery;\n    limit_req zone=ng_site burst=60 nodelay;\n    limit_req zone=ng_post burst=20 nodelay;\n    limit_req_status 429;' "$site"
   fi
   if nginx -t; then
     systemctl reload nginx
@@ -182,6 +187,7 @@ nginx_hardening() {
     rm -rf /etc/nginx && cp -a "$backup" /etc/nginx && nginx -t && systemctl reload nginx
     return 1
   fi
+  grep -q 'nova-hardening' "$site" || { echo "limits were not added to $site"; return 1; }
   # strip order keys from logs already written
   for f in /var/log/nginx/access.log /var/log/nginx/access.log.1; do
     [ -f "$f" ] && sed -i -E 's#(/o/[0-9a-f]+[^ ?"]*)\?[^ "]*#\1#g' "$f"

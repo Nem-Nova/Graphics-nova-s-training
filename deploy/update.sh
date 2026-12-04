@@ -59,7 +59,8 @@ if ! curl -fsS -o /dev/null http://127.0.0.1:8010/; then
 fi
 echo "$(date -Is) live on $NEW"
 # Keep nginx's upload limit in step with the app (the installed file also has certbot's HTTPS lines, so edit in place).
-CONF=/etc/nginx/sites-available/graphics.novastraining.com
+CONF=$(grep -lE 'server_name[^;]*graphics\.novastraining\.com' /etc/nginx/sites-enabled/* 2>/dev/null | head -1)
+[ -n "$CONF" ] && CONF=$(readlink -f "$CONF")
 WANT=$(grep -o 'client_max_body_size [0-9]*m;' deploy/nginx-graphics.conf | head -1)
 if [ -n "$WANT" ] && [ -f "$CONF" ] && ! grep -q "$WANT" "$CONF"; then
   cp "$CONF" /tmp/nginx-graphics.bak
