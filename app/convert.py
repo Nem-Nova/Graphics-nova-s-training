@@ -237,16 +237,31 @@ class Layout:
         """Scale for a figure drawn between x_left and x_right. Size targets never depend on the column."""
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
-        avail_w = x_right - 6 - x_left
+        avail_w = x_right - 6 - x_left - 2 * self._edge_room(fig)
         s = min(avail_w / bw, target_long_side(fig) / max(bw, bh))
         full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*FIG_PAD
         return min(s, full_h / bh), bh
 
     def _num_w(self, fig):
         """Width kept left of a figure for its problem number: just the number's braille plus a gap."""
-        if not fig.get("number"):
-            return 6
+        if not fig.get("number") or self._long_num(fig):
+            return 6                     # a long caption goes on its own line above the figure
         return len(self.cells([{"text": fig["number"]}])) * CELL_PITCH + 6
+
+    def _long_num(self, fig):
+        return bool(fig.get("number")) and len(self.cells([{"text": fig["number"]}])) > 6
+
+    def _edge_room(self, fig):
+        """Width kept beside a figure for labels that sit on its left or right edge (axis numbers,
+        names beside a map), so they can go next to their spot instead of into the key."""
+        (mx, _), (Mx, _) = figure_bbox(fig)
+        bw = max(Mx - mx, 1)
+        w = 0.0
+        for lb in fig.get("labels", []):
+            x = lb["anchor"][0]
+            if x - mx < 0.04 * bw or Mx - x < 0.04 * bw:
+                w = max(w, len(self.cells(lb["segments"])) * CELL_PITCH + 3)
+        return min(w, 40.0)
 
     def _label_room(self, fig):
         w = 0.0
@@ -259,7 +274,8 @@ class Layout:
         same size it would have full width (figures are never shrunk to share a row)."""
         num_w = self._num_w(fig)
         s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
-        if fig.get("_solo") and not getattr(self.page, "closed", False) and self.y > self.page.top + 1:
+        if (fig.get("_solo") and len(fig.get("labels", [])) <= 12   # crowded figures keep their room
+                and not getattr(self.page, "closed", False) and self.y > self.page.top + 1):
             # A page's only figure may shrink a little (never below 70%) to sit under its instructions
             # instead of leaving them alone on a page.
             room = self.room() - 2*FIG_PAD
@@ -269,7 +285,8 @@ class Layout:
         if prev and prev["page"] is self.page:
             col_l = PAGE_W / 2 + 2
             (mx, _), (Mx, _) = figure_bbox(fig)
-            fits_w = (Mx - mx) * s_full + 6 + 6 <= PAGE_W - MARGIN - col_l      # number goes above
+            fits_w = ((Mx - mx) * s_full + 6 + 6 <= PAGE_W - MARGIN - col_l   # number goes above
+                      and not self._long_num(fig))
             fits_h = bh * s_full + 2*FIG_PAD + LINE_PITCH <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
             if fits_w and fits_h:
                 trial = copy.deepcopy(self.page)
@@ -303,7 +320,8 @@ class Layout:
         # Draw in the left half when narrow enough, so the next figure can sit beside it.
         (mx, _), (Mx, _) = figure_bbox(fig)
         half_r = PAGE_W / 2 - 2
-        narrow = (Mx - mx) * s_full + 6 + 6 <= half_r - MARGIN               # number goes above
+        narrow = ((Mx - mx) * s_full + 6 + 6 <= half_r - MARGIN               # number goes above
+                  and not self._long_num(fig))
         if narrow and bh * s_full + 2*FIG_PAD + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
             trial = copy.deepcopy(self.page)
             n_notes = len(self.notes)
@@ -327,10 +345,18 @@ class Layout:
         return q["dots_within_margins"] and (c is None or c >= 3.0)
 
     def _draw(self, p, fig, x0, x1, top, s, num_above=False):
+        """Draw fig on p from top; returns the height used, including any label that sits low."""
+        n_dots = len(p.dots)
+        h = self._draw_inner(p, fig, x0, x1, top, s, num_above)
+        low = max((y for _, y in p.dots[n_dots:]), default=top)
+        return max(h, low - top + 4)
+
+    def _draw_inner(self, p, fig, x0, x1, top, s, num_above=False):
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
         has_num = bool(fig.get("number"))
         pad = FIG_PAD
+        num_above = num_above or self._long_num(fig)
         x_left = x0 + (6 if num_above else self._num_w(fig))
         avail_w = x1 - 6 - x_left
         fig_h = bh * s

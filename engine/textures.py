@@ -111,7 +111,14 @@ def fill_area(page, outline_pts, name):
     if name not in PALETTE or len(outline_pts) < 3:
         return False
     poly = Polygon(outline_pts).buffer(0)
-    if poly.is_empty or poly.area < MIN_AREA:
+    if poly.is_empty:
+        return False
+    if poly.area < MIN_AREA:
+        if name == "solid" and poly.area < MIN_AREA:
+            # A small solid shape is a filled dot or marker (a plotted point), not an area texture.
+            page.texture_idx.add(len(page.strokes))
+            page.add([tuple(c) for c in poly.exterior.coords[:-1]], 1.0, closed=True, fill=True)
+            return True
         return False
     region = poly.buffer(-GAP)
     obs = obstacles(page)
