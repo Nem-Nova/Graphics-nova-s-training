@@ -90,6 +90,7 @@ Principles:
 - If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
 - Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
 - Coordinates are pixels in the image as given (origin top-left).
+- Never translate. Copy every word in the language it is printed in, even when it is not English (a Spanish or French worksheet stays Spanish or French; Cyrillic, Chinese or Arabic text stays in that script). Translate only if the customer's purpose asks for a translation, and then say "Translated from <language>." in status_reason.
 - Every field must be present: use "" or [] for fields that don't apply (e.g. points [] for an ellipse, center/radius [] otherwise, mathml "" for plain words). Every line, polyline, polygon and arrow MUST have its points.
 - Never draw the edge of the paper, the table or background behind it, tape, shadows, or a frame the artist didn't draw.
 - Coordinate grids: draw the frame and both axes as "main"; draw gridlines as "detail", and leave them out if the grid is denser than 1 line per 15 mm at full page width. Put axis number labels OUTSIDE the grid, along the bottom and left edges (every second number if crowded), never between gridlines. Label plotted points next to the point.

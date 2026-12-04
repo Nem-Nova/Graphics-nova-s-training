@@ -545,7 +545,7 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     lay.render(pdf_path)
     qa = [p.qa() for p in lay.pages]
     from app import formats
-    return {"pages": len(lay.pages), "qa": qa, "notes": lay.notes,
+    return {"pages": len(lay.pages), "qa": qa, "notes": list(dict.fromkeys(lay.notes)),   # each note once
             "brf": [formats.brf_page(p.runs) for p in lay.pages],
             "min_clearance_mm": min([q["min_clearance_mm"] for q in qa if q["min_clearance_mm"] is not None], default=None)}
 
