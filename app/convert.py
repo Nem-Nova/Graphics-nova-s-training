@@ -209,26 +209,21 @@ def _script(ch):
             "HANGUL": "Korean"}.get(first, first.title())
 
 
-def unsupported_scripts(text):
-    return {sc for sc in map(_script, text) if sc}
+def unsupported_names(text, code="ueb2"):
+    """What the chosen braille code can't write in text: writing systems by name, or 'some symbols'."""
+    from app.braille import unsupported_chars
+    return {(_script(ch) or "some symbols") for ch in unsupported_chars(text, code)}
 
 
-def supported_text(text):
-    """text without letters from writing systems UEB can't show (they'd come out as long escape codes)."""
-    if text.isascii():
-        return text
-    out = "".join(ch for ch in text if not _script(ch))
-    return re.sub(r"\s{2,}", " ", out).strip() if out != text else text
-
-
-def foreign_text_share(scene):
-    """(share of the page's letters UEB can't show, names of those writing systems)."""
+def foreign_text_share(scene, code="ueb2"):
+    """(share of the page's letters the chosen braille code can't write, names of those writing systems)."""
+    from app.braille import char_ok
     texts = [sg.get("text") or "" for it in scene.get("items", []) for sg in it.get("segments") or []]
     texts += [sg.get("text") or "" for it in scene.get("items", []) for lb in it.get("labels") or []
               for sg in lb.get("segments") or []]
     letters = [ch for t in texts for ch in t if ch.isalpha()]
-    foreign = [sc for sc in map(_script, letters) if sc]
-    return (len(foreign) / len(letters) if letters else 0.0), sorted(set(foreign))
+    bad = [ch for ch in letters if not char_ok(ch, code)]
+    return (len(bad) / len(letters) if letters else 0.0), sorted({_script(ch) or "other letters" for ch in bad})
 
 
 class Layout:
@@ -241,18 +236,16 @@ class Layout:
         self.new_page()
 
     def cells(self, segments):
-        segs = []
+        from app.braille import TEXT_NAMES
         for sg in segments:
-            t = sg.get("text") or ""
-            kept = supported_text(t)
-            if kept != t:
-                for name in sorted(unsupported_scripts(t)):
-                    msg = (f"Some text is in {name}, which English braille (UEB) can't show, so it was left out. "
-                           "Email info@novastraining.com if you need braille in that language.")
-                    if msg not in self.notes:
-                        self.notes.append(msg)
-            segs.append(dict(sg, text=kept))
-        return rich_cells(segs, self.code, self.math)
+            for name in sorted(unsupported_names(sg.get("text") or "", self.code)):
+                what = "some symbols" if name == "some symbols" else f"some text in {name}"
+                msg = (f"The braille code chosen ({TEXT_NAMES.get(self.code, self.code)}) can't write {what}, so it "
+                       "was left out. Choose that language's braille code when ordering, or email "
+                       "info@novastraining.com.")
+                if msg not in self.notes:
+                    self.notes.append(msg)
+        return rich_cells(segments, self.code, self.math)   # text_cells leaves those characters out
 
     def new_page(self):
         p = Page(None, tr=self.tr)

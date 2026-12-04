@@ -10,8 +10,73 @@ import louis
 
 from engine.tactile import BRL_ASCII
 
-TEXT_TABLES = {"ueb2": "en-ueb-g2.ctb", "ueb1": "en-ueb-g1.ctb"}
-TEXT_NAMES = {"ueb2": "UEB contracted (grade 2)", "ueb1": "UEB uncontracted (grade 1)"}
+# Text codes: English UEB first, then every 6-dot literary table in liblouis that checked out (8-dot-only
+# tables such as Japanese kantenji, Romanian or Bulgarian are left out: standard embossers print 6 dots).
+LANGUAGES = [
+    ("ueb2", "en-ueb-g2.ctb", "UEB contracted (grade 2)"),
+    ("ueb1", "en-ueb-g1.ctb", "UEB uncontracted (grade 1)"),
+    ("am", "ethio-g1.ctb", "Amharic"),
+    ("ar1", "ar-ar-g1.utb", "Arabic (uncontracted)"),
+    ("ar2", "ar-ar-g2.ctb", "Arabic (contracted)"),
+    ("my", "my-g1.utb", "Burmese"),
+    ("yue", "zh-hk.ctb", "Cantonese (Hong Kong)"),
+    ("zh", "zh-chn.ctb", "Chinese Mandarin (mainland China)"),
+    ("zhtw", "zh-tw.ctb", "Chinese Mandarin (Taiwan)"),
+    ("hr", "hr-g1.ctb", "Croatian"),
+    ("cs", "cs-g1.ctb", "Czech"),
+    ("da", "da-dk-g16.ctb", "Danish"),
+    ("nl", "nl-NL-g0.utb", "Dutch"),
+    ("fil", "fil-g2.ctb", "Filipino (contracted)"),
+    ("fi", "fi.utb", "Finnish"),
+    ("fr1", "fr-bfu-comp6.utb", "French (uncontracted, intégral)"),
+    ("fr2", "fr-bfu-g2.ctb", "French (contracted, abrégé)"),
+    ("de0", "de-g0.utb", "German (Basisschrift)"),
+    ("de1", "de-g1.ctb", "German (Vollschrift)"),
+    ("de2", "de-g2.ctb", "German (Kurzschrift)"),
+    ("el", "el.ctb", "Greek (modern)"),
+    ("gu", "gu-in-g1.utb", "Gujarati"),
+    ("haw", "haw-us-g1.ctb", "Hawaiian"),
+    ("he", "he-IL.utb", "Hebrew"),
+    ("hi", "hi-in-g1.utb", "Hindi"),
+    ("hu", "hu-hu-g1.ctb", "Hungarian"),
+    ("ga", "ga-g1.utb", "Irish"),
+    ("it", "it-it-comp6.utb", "Italian"),
+    ("kk", "kk.utb", "Kazakh"),
+    ("km", "km-g1.utb", "Khmer"),
+    ("ko1", "ko-g1.ctb", "Korean (uncontracted)"),
+    ("ko2", "ko-g2.ctb", "Korean (contracted)"),
+    ("lv", "Lv-Lv-g1.utb", "Latvian"),
+    ("ml", "ml-in-g1.utb", "Malayalam"),
+    ("mn", "mn-MN-g1.utb", "Mongolian"),
+    ("ne", "ne.ctb", "Nepali"),
+    ("no", "no-no-g1.ctb", "Norwegian"),
+    ("fa", "fa-ir-g1.utb", "Persian (Farsi)"),
+    ("pl", "Pl-Pl-g1.utb", "Polish"),
+    ("pt1", "pt-pt-g1.utb", "Portuguese (uncontracted)"),
+    ("pt2", "pt-pt-g2.ctb", "Portuguese (contracted)"),
+    ("pa", "pu-in-g1.utb", "Punjabi (Gurmukhi)"),
+    ("ru", "ru-litbrl.ctb", "Russian"),
+    ("sr", "sr-g1.ctb", "Serbian"),
+    ("sk", "sk-g1.ctb", "Slovak"),
+    ("sl", "sl-si-g1.utb", "Slovenian"),
+    ("es1", "es-g1.ctb", "Spanish (uncontracted)"),
+    ("es2", "es-g2.ctb", "Spanish (contracted)"),
+    ("sw", "sw-ke-g1.utb", "Swahili"),
+    ("sv", "sv-g1.ctb", "Swedish"),
+    ("ta", "ta-ta-g1.ctb", "Tamil"),
+    ("te", "te-in-g1.utb", "Telugu"),
+    ("th", "th-g0.utb", "Thai"),
+    ("tr", "tr-g1.ctb", "Turkish"),
+    ("uk", "uk.utb", "Ukrainian"),
+    ("ur", "ur-pk-g1.utb", "Urdu"),
+    ("uz", "uz-g1.utb", "Uzbek"),
+    ("vi", "vi-vn-g1.ctb", "Vietnamese"),
+    ("cy", "cy-cy-g1.utb", "Welsh"),
+]
+TEXT_TABLES = {k: t for k, t, _ in LANGUAGES}
+TEXT_NAMES = {k: n for k, _, n in LANGUAGES}
+ENGLISH_CODES = ("ueb2", "ueb1")
+_MODE = louis.dotsIO | louis.ucBrl            # braille as Unicode dots: the same for every table
 MATH_NAMES = {"ueb": "UEB math", "nemeth": "Nemeth Code"}
 
 def _uni_cells(s: str) -> list[int]:
@@ -29,14 +94,41 @@ NEMETH_OPEN = _uni_cells("⠸⠩")
 NEMETH_CLOSE = _uni_cells("⠸⠱")
 
 
+@functools.lru_cache(maxsize=50000)
+def char_ok(ch: str, code: str = "ueb2") -> bool:
+    """Can this braille code write the character? Characters a table doesn't know come out of liblouis as
+    an escape code (\\x0434\\: seven cells of noise), and some tables need dots 7-8 for them."""
+    if ch.isspace() or (ch.isascii() and code in ENGLISH_CODES):
+        return True
+    t = TEXT_TABLES[code]
+    try:
+        out = louis.translateString([t], ch, mode=_MODE)
+        esc = louis.translateString([t], "\\x%04x\\" % ord(ch), mode=_MODE)
+    except Exception:
+        return False
+    for c in out:
+        if 0x2800 <= ord(c) <= 0x28FF:
+            if (ord(c) - 0x2800) & 0xC0:
+                return False
+        elif not c.isspace():
+            return False
+    return out != esc
+
+
+def unsupported_chars(text: str, code: str = "ueb2") -> set[str]:
+    return {ch for ch in set(text) if not char_ok(ch, code)}
+
+
 def text_cells(text: str, code: str = "ueb2") -> list[int]:
+    bad = unsupported_chars(text, code)
+    if bad:
+        text = " ".join("".join(ch for ch in text if ch not in bad).split())
     if not text.strip():
         return [0] if text else []
     lead = [0] if text[:1].isspace() else []
     trail = [0] if text[-1:].isspace() else []
-    asc = louis.translateString([TEXT_TABLES[code]], text.strip())
-    asc = asc.translate(str.maketrans("`{|}~", "@[\\]^")).upper()
-    return lead + [BRL_ASCII.index(c) for c in asc] + trail
+    out = louis.translateString([TEXT_TABLES[code]], text.strip(), mode=_MODE)
+    return lead + _uni_cells(out) + trail
 
 
 class MathUnavailable(RuntimeError):

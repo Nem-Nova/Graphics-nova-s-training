@@ -77,11 +77,11 @@ def ids(resp):
 def test_home_is_accessible_form(site):
     client, *_ = site
     html = client.get("/").text
-    for needle in ['<html lang="en">', 'href="#main"', '<label for="files">', '<legend>Braille code for words</legend>',
+    for needle in ['<html lang="en">', 'href="#main"', '<label for="files">', '<label for="code">Braille code for words</label>',
                    '<legend>Braille code for math</legend>', 'label for="email"', 'label for="rights"', "$6.00", "$4.00"]:
         assert needle in html, needle
     # every input has a label
-    for inp in re.findall(r'<input[^>]+id="([^"]+)"', html):
+    for inp in re.findall(r'<(?:input|select)[^>]+id="([^"]+)"', html):
         assert f'for="{inp}"' in html, inp
 
 
@@ -630,3 +630,23 @@ def test_emails_have_html_with_logo_and_escaped_text():
     h = emails.to_html("Hi", "Link: https://x.org/o/1?t=a&b=2\n<b>typed by a customer</b>")
     assert emails.LOGO_URL in h and 'alt="Nova\'s Training"' in h
     assert "&lt;b&gt;typed by a customer&lt;/b&gt;" in h and '<a href="https://x.org/o/1?t=a&amp;b=2"' in h
+
+
+def test_other_language_braille_codes():
+    from app.braille import TEXT_NAMES, text_cells, unsupported_chars
+    assert len(TEXT_NAMES) > 50 and "es2" in TEXT_NAMES and "uk" in TEXT_NAMES
+    assert text_cells("Давнина", "uk") and not unsupported_chars("Давнина і Середньовіччя", "uk")
+    assert unsupported_chars("Давнина", "ueb2") == set("Давнина")
+    assert text_cells("Xin chào", "vi") and text_cells("El niño", "es1")
+    for code in TEXT_NAMES:                       # every listed code works and gives 6-dot cells
+        assert all(0 <= c < 64 for c in text_cells("Abc 123", code)), code
+
+
+def test_order_form_lists_languages_and_accepts_one(site):
+    client, jobs, calls, db = site
+    page = client.get("/").text
+    assert '<select id="code" name="code"' in page and ">Spanish (contracted)</option>" in page
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], code="es2")
+    assert r.status_code == 303
+    oid, _ = ids(r)
+    assert db.one("SELECT code FROM orders WHERE id=?", oid)["code"] == "es2"

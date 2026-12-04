@@ -103,7 +103,7 @@
     <div>
       <h2 id="get-title">What you get</h2>
       <ul class="checks">
-        <li>Braille labels in UEB (contracted or uncontracted), with math in UEB or Nemeth</li>
+        <li>Braille labels in UEB (contracted or uncontracted) or about 60 other languages, with math in UEB or Nemeth</li>
         <li>Library of Congress braille spacing, sized for swell paper and embossers</li>
         <li>Labels placed clear of lines, with leader lines or a key when space is tight</li>
         <li>Clutter removed so the important parts stand out by touch, following BANA tactile graphics principles</li>
@@ -183,14 +183,19 @@
         <textarea id="purpose" name="purpose" rows="3" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
       </div>
 
-      <fieldset class="field{{ ' has-error' if 'code' in err }}" id="code">
-        <legend>Braille code for words</legend>
+      <div class="field{{ ' has-error' if 'code' in err }}">
+        <label for="code">Braille code for words</label>
+        <p class="hint" id="code-hint">English UEB is the usual choice. Pick another language when the page is written in it.</p>
         {% if 'code' in err %}<p class="error">{{ err['code'] }}</p>{% endif %}
-        {% for k, v in TEXT_NAMES.items() %}
-        <div class="choice"><input type="radio" id="code-{{ k }}" name="code" value="{{ k }}"{{ ' checked' if (form.code or 'ueb2') == k }}>
-          <label for="code-{{ k }}">{{ v }}</label></div>
-        {% endfor %}
-      </fieldset>
+        <select id="code" name="code" aria-describedby="code-hint">
+          <optgroup label="English">
+          {% for k in ENGLISH_CODES %}<option value="{{ k }}"{{ ' selected' if (form.code or 'ueb2') == k }}>{{ TEXT_NAMES[k] }}</option>
+          {% endfor %}</optgroup>
+          <optgroup label="Other languages">
+          {% for k, v in TEXT_NAMES.items() if k not in ENGLISH_CODES %}<option value="{{ k }}"{{ ' selected' if form.code == k }}>{{ v }}</option>
+          {% endfor %}</optgroup>
+        </select>
+      </div>
 
       <fieldset class="field{{ ' has-error' if 'math_code' in err }}" id="math_code" aria-describedby="math-hint">
         <legend>Braille code for math</legend>

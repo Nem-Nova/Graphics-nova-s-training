@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import config, db, emails, jobs, mailer, paypal
-from app.braille import TEXT_NAMES, MATH_NAMES
+from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
 logging.basicConfig(level=logging.INFO)
@@ -27,7 +27,7 @@ async def lifespan(_app):
 app = FastAPI(title="Nova's Training Tactile Graphics", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
-tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config, TEXT_NAMES=TEXT_NAMES, MATH_NAMES=MATH_NAMES)
+tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config, TEXT_NAMES=TEXT_NAMES, MATH_NAMES=MATH_NAMES, ENGLISH_CODES=ENGLISH_CODES)
 from datetime import datetime
 from zoneinfo import ZoneInfo
 tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
@@ -87,8 +87,10 @@ FAQS = [
      "Yes. Snap a photo of the drawing and we'll trace your child's own lines into a raised picture, with each thing "
      "they drew labeled in braille, like \"sun\", \"house\" or \"dog\". It's the same price as any page."),
     ("Which braille codes can I choose?",
-     "Words can be in Unified English Braille (UEB), contracted or uncontracted. Math can be in UEB or in Nemeth Code, "
-     "with Nemeth placed inside UEB text the standard way."),
+     "Words can be in Unified English Braille (UEB), contracted or uncontracted, or in the braille of about 60 other "
+     "languages, including Spanish, French, German, Portuguese, Chinese, Vietnamese, Arabic, Russian, Ukrainian, Korean "
+     "and Hindi. Math can be in UEB or in Nemeth Code, with Nemeth placed inside UEB text the standard way. We keep "
+     "the words in the language they're printed in; we don't translate."),
     ("How accurate is it?",
      "Lines are measured from your picture, right angles are kept square, and braille is spaced to Library of Congress "
      "dimensions with labels kept clear of lines. You always see a proof first and can ask for changes up to "
