@@ -7,3 +7,4 @@ mathcat-cli/Rules/
 .venv/
 .pytest_cache/
 VERSION
+app/static/_diag.txt
