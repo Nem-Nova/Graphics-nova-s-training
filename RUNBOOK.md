@@ -118,3 +118,12 @@ twice. After each update it writes `VERSION`; https://graphics.novastraining.com
 - **Personal data** is deleted on the schedule in `app/retention.py`, which the privacy page (/privacy) promises.
   Change both together.
 - **If you're locked out by fail2ban**: wait an hour, or from the Linode web console: `sudo fail2ban-client unban --all`.
+
+## High Card Room after the December 2026 hardening (same server)
+The firewall now allows only SSH, 80 and 443. It closed public port 9000 (most likely the hcroom GitHub webhook
+listener for auto-deploy), so hcroom no longer auto-deploys on push. Two ways to restore it (in Claude Code on the server):
+- Better: proxy the webhook through nginx over HTTPS, e.g. a `location /hooks/` in the hcroom nginx site that
+  `proxy_pass`es to `127.0.0.1:9000`, then change the webhook URL in GitHub to `https://hcroom.com/hooks/...`.
+  Keep the webhook secret check in the listener.
+- Quick: `sudo ufw allow 9000/tcp` (re-opens it to everyone; the listener must verify GitHub's signature).
+Everything else hcroom uses (the site, Socket.IO over 443) was checked and works.
