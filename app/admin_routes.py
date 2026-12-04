@@ -29,10 +29,36 @@ def order_link(o) -> str:
     return f"{config.PUBLIC_URL}/o/{o['id']}?t={o['token']}"
 
 
+def customer_name(email: str, name: str = "") -> str:
+    """The name the customer gave, or the one from their latest order that has a name."""
+    if (name or "").strip():
+        return name.strip()
+    if not email:
+        return ""
+    r = db.one("SELECT name FROM orders WHERE lower(email)=lower(?) AND COALESCE(name,'') != '' "
+               "ORDER BY created DESC LIMIT 1", email)
+    return (r or {}).get("name") or ""
+
+
+def greeting(email: str, name: str = "") -> str:
+    n = customer_name(email, name)
+    return f"Hi {n.split()[0]}," if n else "Hi,"
+
+
+def order_draft(o) -> tuple[str, str]:
+    return (f"Your tactile graphics order {o['id']}",
+            f"{greeting(o['email'], o.get('name'))}\n\n\n\nYour order page: {order_link(o)}\n\nNem")
+
+
+def pack_draft(p) -> tuple[str, str]:
+    return (f"Your Nova's Training page pack {p['code']}",
+            f"{greeting(p['email'])}\n\n\n\nYour pack code: {p['code']}\n"
+            f"Check what's left: {config.PUBLIC_URL}/packs/balance\n\nNem")
+
+
 def order_mailto(o) -> str:
-    hi = f"Hi {o['name']}," if o.get("name") else "Hi,"
-    return mailto(o["email"], f"Your tactile graphics order {o['id']}",
-                  f"{hi}\n\n\n\nYour order page: {order_link(o)}\n\nNem\nNova's Training")
+    subject, body = order_draft(o)
+    return mailto(o["email"], subject, body + "\nNova's Training")
 
 
 def cents(text: str) -> int | None:
@@ -264,7 +290,7 @@ def order_detail(request: Request, oid: str, msg: str = "", err: str = ""):
                 refunds=db.all_("SELECT * FROM refunds WHERE kind='order' AND ref=? ORDER BY created", oid),
                 log=db.all_("SELECT * FROM admin_log WHERE kind='order' AND ref=? ORDER BY created DESC", oid),
                 notes=json.loads(o["notes"] or "[]"), skipped=json.loads(o.get("skipped") or "[]"),
-                status_text=STATUS_TEXT.get(o["status"], o["status"]), link=order_link(o), email_link=order_mailto(o),
+                status_text=STATUS_TEXT.get(o["status"], o["status"]), link=order_link(o), email_link=order_mailto(o), name_shown=customer_name(o["email"], o.get("name")),
                 final=discounts.final_cents(o), off=discounts.order_discount(o), paid_money=paid_total(o),
                 statuses=SETTABLE, has_files="tactile.pdf" in files,
                 chat=db.messages(oid, limit=6), chat_total=len(db.messages(oid)), can_instruct=can_instruct(o))
@@ -462,8 +488,52 @@ def pack_query(f: dict) -> tuple[str, list]:
 
 
 def pack_mailto(p) -> str:
-    return mailto(p["email"], f"Your Nova's Training page pack {p['code']}",
-                  f"Hi,\n\n\n\nYour pack code: {p['code']}\nBalance: {config.PUBLIC_URL}/packs/balance\n\nNem\nNova's Training")
+    subject, body = pack_draft(p)
+    return mailto(p["email"], subject, body + "\nNova's Training")
+
+
+# ------------------------------------------------------------------ branded email to a customer
+def _email_target(order: str, pack: str):
+    if order:
+        o = db.one("SELECT * FROM orders WHERE id=?", order)
+        if o and o["email"]:
+            return o["email"], *order_draft(o), f"/admin/order/{o['id']}", ("order", o["id"])
+    if pack:
+        p = db.one("SELECT * FROM packs WHERE code=?", pack.upper())
+        if p and p["email"]:
+            return p["email"], *pack_draft(p), f"/admin/pack/{p['code']}", ("pack", p["code"])
+    raise HTTPException(404)
+
+
+@router.get("/email", response_class=HTMLResponse)
+def email_compose(request: Request, order: str = "", pack: str = "", msg: str = "", err: str = ""):
+    to, subject, body, back_url, (kind, ref) = _email_target(order, pack)
+    return page(request, "admin_email.html", to=to, subject=subject, body=body, back_url=back_url,
+                kind=kind, ref=ref, order=order, pack=pack, msg=msg, err=err,
+                cust=customer_name(to), sign=emails.SIGN.strip())
+
+
+@router.post("/email")
+def email_send(order: str = Form(""), pack: str = Form(""), subject: str = Form(""), body: str = Form(""),
+               preview: str = Form("")):
+    to, _, _, back_url, (kind, ref) = _email_target(order, pack)
+    here = f"/admin/email?{'order=' + order if order else 'pack=' + pack}"
+    subject, body = subject.strip()[:200], body.strip()[:7000]
+    if not subject or not body:
+        return back(here, err="Fill in both the subject and the message.")
+    if not mailer.send(to, subject, body + emails.SIGN):
+        return back(here, err="That email address can't receive mail from here.")
+    admin_log(kind, ref, f"emailed the customer: {subject}")
+    return back(back_url, f"Email to {to} queued. It goes out from info@novastraining.com within about 5 "
+                          "minutes, with the logo. Replies come to info@novastraining.com.")
+
+
+@router.get("/email/preview", response_class=HTMLResponse)
+def email_preview(subject: str = "", body: str = ""):
+    """What the customer will see, for checking before sending."""
+    return HTMLResponse(emails.to_html(subject[:200], body[:7000] + emails.SIGN), headers={
+        "Content-Security-Policy": "default-src 'none'; img-src https://novastraining.com; style-src 'unsafe-inline'; "
+                                   "form-action 'none'; frame-ancestors 'none'"})
 
 
 @router.get("/packs", response_class=HTMLResponse)
@@ -565,9 +635,7 @@ def pack_detail(request: Request, code: str, msg: str = "", err: str = ""):
                 uses=db.all_("SELECT * FROM pack_uses WHERE code=? ORDER BY created DESC", code),
                 refunds=db.all_("SELECT * FROM refunds WHERE kind='pack' AND ref=? ORDER BY created", code),
                 log=db.all_("SELECT * FROM admin_log WHERE kind='pack' AND ref=? ORDER BY created DESC", code),
-                email_link=mailto(p["email"], f"Your Nova's Training page pack {code}",
-                                  f"Hi,\n\n\n\nYour pack code: {code}\nBalance: {config.PUBLIC_URL}/packs/balance"
-                                  "\n\nNem\nNova's Training"))
+                email_link=pack_mailto(p), name_shown=customer_name(p["email"]))
 
 
 @router.post("/pack/{code}/action")

@@ -4,7 +4,7 @@
 <h1>Pack {{ p.code }}</h1>
 {% include "_admin_nav.html" %}
 <ul>
-  <li>Customer: {{ p.email or 'removed' }}{% if p.email %}. <a href="{{ email_link }}">Write an email to this customer</a>{% endif %}</li>
+  <li>Customer: {% if name_shown %}{{ name_shown }}, {% endif %}{{ p.email or 'removed' }}{% if p.email %}. <a href="/admin/email?pack={{ p.code }}">Send a Nova's Training email (with logo)</a>, or <a href="{{ email_link }}">write in your own email program</a>{% endif %}</li>
   <li>Pages left: {{ p.pages_left }} of {{ p.pages_total }}</li>
   <li>Status: {{ p.status }}; created {{ p.created|datefmt }} ({{ 'bought on the site' if p.source == 'paypal' else 'created by you' }})</li>
   {% if pay %}<li>PayPal payment: {{ dollars(pay.amount_cents) }}{% if pay.refunded_cents %}, {{ dollars(pay.refunded_cents) }} refunded{% endif %}</li>{% endif %}

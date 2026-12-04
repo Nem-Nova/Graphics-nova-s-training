@@ -5,7 +5,7 @@
 {% include "_admin_nav.html" %}
 <p class="status">Status: {{ o.status }}. {{ status_text }}</p>
 <ul>
-  <li>Customer: {{ o.email or 'deleted' }}{% if o.name %} ({{ o.name }}){% endif %}{% if o.email %}. <a href="{{ email_link }}">Write an email to this customer</a>{% endif %}</li>
+  <li>Customer: {% if name_shown %}{{ name_shown }}, {% endif %}{{ o.email or 'deleted' }}{% if o.email %}. <a href="/admin/email?order={{ o.id }}">Send a Nova's Training email (with logo)</a>, or <a href="{{ email_link }}">write in your own email program</a>{% endif %}</li>
   <li>Placed {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
   <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile pages</li>
   <li>Braille: {{ o.code }} for words, {{ o.math_code }} for math</li>

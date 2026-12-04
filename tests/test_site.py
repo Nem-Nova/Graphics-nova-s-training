@@ -801,7 +801,7 @@ def test_admin_order_actions_and_paypal_refunds(site):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     assert o["status"] == "paid"
     page = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
-    assert "Write an email to this customer" in page and "mailto:teacher@school.org?subject=" in page
+    assert "write in your own email program" in page and "mailto:teacher@school.org?subject=" in page
     # refund needs confirming; partial then full
     r = _admin_post(client, f"/admin/order/{oid}/action", action="refund", amount="2.00")
     assert "Tick" in client.get(r.headers["location"], auth=("nem", "testpass")).text
@@ -1164,3 +1164,24 @@ def test_admin_instructions_to_claude_and_conversation(site, monkeypatch):
     _admin_post(client, f"/admin/order/{oid}/action", action="delete_files", confirm="yes")
     r = _admin_post(client, f"/admin/order/{oid}/action", action="instruct", instruction="x", mode="revise")
     assert "err=" in r.headers["location"]
+
+
+def test_branded_email_to_customer(site):
+    client, jobs, calls, db = site
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="jo@school.org"))
+    db.run("UPDATE orders SET name='Jo Banks' WHERE id=?", oid)
+    page = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
+    assert "Jo Banks" in page and f"/admin/email?order={oid}" in page and "Hi%20Jo%2C" in page
+    form = client.get(f"/admin/email?order={oid}", auth=("nem", "testpass")).text
+    assert "Hi Jo," in form and f"/o/{oid}?t=" in form
+    r = _admin_post(client, "/admin/email", order=oid, subject="About your graphic", body="Hi Jo,\n\nAll set.\n\nNem")
+    assert r.headers["location"].startswith(f"/admin/order/{oid}?msg=")
+    m = db.one("SELECT * FROM outbox ORDER BY id DESC LIMIT 1")
+    assert m["to_addr"] == "jo@school.org" and m["subject"] == "About your graphic" and "Questions? Just reply" in m["body"]
+    assert _admin_post(client, "/admin/email", order=oid, subject="", body="x").headers["location"].count("err=")
+    prev = client.get("/admin/email/preview", params={"subject": "S", "body": "Hi <b>x</b>"}, auth=("nem", "testpass")).text
+    assert 'alt="Nova\'s Training"' in prev and "&lt;b&gt;" in prev
+    # a pack bought with the same address borrows the name from the order
+    _admin_post(client, "/admin/packs/create", email="jo@school.org", pages="5")
+    code = db.one("SELECT code FROM packs WHERE email='jo@school.org'")["code"]
+    assert "Hi Jo," in client.get(f"/admin/email?pack={code}", auth=("nem", "testpass")).text

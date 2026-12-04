@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Admin: email {{ to }}{% endblock %}
+{% block main %}
+<h1>Email {{ cust or to }}</h1>
+{% include "_admin_nav.html" %}
+<p><a href="{{ back_url }}">Back to {{ kind }} {{ ref }}</a></p>
+<p>This goes out from info@novastraining.com in the Nova's Training layout: logo at the top, your message, then the usual sign-off with the website and phone number. Web addresses become links. Replies come to info@novastraining.com.</p>
+<form method="post" action="/admin/email">
+  <input type="hidden" name="order" value="{{ order }}">
+  <input type="hidden" name="pack" value="{{ pack }}">
+  <p>To: {% if cust %}{{ cust }}, {% endif %}{{ to }}</p>
+  <label for="subject">Subject</label>
+  <input id="subject" name="subject" value="{{ subject }}" maxlength="200" required>
+  <label for="body">Message</label>
+  <p class="hint" id="body-hint">Write between the greeting and your name. The sign-off is added for you: {{ sign.replace('\n', ' ') }}</p>
+  <textarea id="body" name="body" rows="14" maxlength="7000" required aria-describedby="body-hint">{{ body }}</textarea>
+  <button type="submit">Send email</button>
+  <button type="submit" formaction="/admin/email/preview" formmethod="get" formtarget="_blank">Preview in a new tab</button>
+</form>
+{% endblock %}
