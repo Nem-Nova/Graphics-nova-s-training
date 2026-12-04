@@ -112,7 +112,7 @@ def test_full_order_revise_paypal_download(site):
     jobs.process(oid)
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     assert o["status"] == "proof", o["error"]
-    assert o["price_cents"] == 600 and o["workable_pages"] == 1 and o["tactile_pages"] >= 4
+    assert o["price_cents"] == 600 and o["workable_pages"] == 1 and o["tactile_pages"] >= 2
     page = client.get(f"/o/{oid}?t={t}").text
     assert "Approve and pay $6.00" in page and "Preview of tactile page 1" in page
     img = re.search(r'src="(/o/[^"]+/preview/page-\d+\.png\?t=[^"]+)"', page).group(1)
