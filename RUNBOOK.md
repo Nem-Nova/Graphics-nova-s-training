@@ -79,9 +79,15 @@ twice. After each update it writes `VERSION`; https://graphics.novastraining.com
   protected PDFs, blank pictures, pictures under 100 px, strips longer than 12:1, and pictures over 80 megapixels
   (memory safety). Blank PDF pages are skipped and not charged. Limits are in `normalise_picture` and
   `_save_upload_pages` in `app/main.py`.
-- **Text in another writing system** (Cyrillic, Chinese, Arabic...): UEB can't show it. It is left out with a note;
-  a page that is mostly such text is declined without charge. The AI is told never to translate unless the
-  customer's purpose asks for it. Offering braille in other languages would mean adding liblouis tables.
+- **Braille languages**: `LANGUAGES` in `app/braille.py` lists about 60 codes, all 6-dot liblouis tables (installed by
+  the `liblouis-data` package). Characters the chosen code can't write are left out with a note; a page that is mostly
+  such text is declined without charge, with advice to pick that language. The AI never translates unless the
+  customer's purpose asks. Tables left out because they need 8 dots: Japanese, Romanian, Bulgarian, Lithuanian,
+  Estonian, Icelandic.
+- **Proof watermark**: previews get the logo (`app/static/logo.png`) plus PROOF tiled faintly (`watermark` in
+  `app/convert.py`). Downloads are never watermarked.
+- **Email look**: `emails.to_html` wraps every plain-text email with the logo; the WordPress snippet sends that HTML
+  with the plain text as the alternative. Edit the snippet only through WordPress > Snippets (id 6).
 - **Testing changes against real material**: `tools/fuzz_scenes.py` (damaged AI plans) and `cmp.py`-style re-renders of saved
   `scene-N.json` files from the admin order page let you check layout changes without paying for AI readings.
 - **PayPal**: sandbox only accepts PayPal's fake sandbox accounts (developer.paypal.com > Testing Tools >
