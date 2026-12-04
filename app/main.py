@@ -76,6 +76,8 @@ STATUS_TEXT = {
     "failed": "Something went wrong converting your order. Nova's Training has been notified and you have not been charged.",
     "cancelled": "This order was cancelled. You have not been charged.",
     "refunded": "This order was refunded.",
+    "expired": "This proof expired 30 days after it was made, and its files were deleted. You were not charged. "
+               "Start a new order anytime.",
     "deleted": "You deleted this order. Its pictures, files and your details have been removed.",
 }
 
@@ -386,8 +388,16 @@ def healthz():
     h = hardening_summary()
     return {"ok": True, "version": version, "email_relay": bool(st.get("paired")),
             "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0),
+            "data_cleanup": _cleanup_status(),
             "server_hardening": ({"version": h.get("version"), "failed_steps": h.get("failed", []),
                                   "ports_closed": h.get("now_blocked", [])} if h else "not run yet")}
+
+
+def _cleanup_status():
+    st = retention.status()
+    if not st:
+        return "not run yet"
+    return {"last_run_minutes_ago": round((time.time() - st["last_run"]) / 60), "removed_so_far": st.get("totals", {})}
 
 
 def hardening_summary() -> dict:

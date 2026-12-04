@@ -1,7 +1,8 @@
 """Keep personal data only as long as it is needed, then delete it (runs hourly in the background).
 
 What is kept, and for how long (also stated on the privacy page, /privacy):
-  - Uploaded pages, AI readings, proofs and tactile files: 30 days for orders that were never paid,
+  - Uploaded pages, AI readings, proofs and tactile files: 30 days for orders that were never paid (a proof then
+    shows as "expired" and can no longer be paid for),
     90 days after payment for paid orders (so customers can download again), then deleted.
   - Customer email, name, notes and change requests on an order: deleted with the files for unpaid orders;
     for paid orders kept 1 year (receipts and questions), then deleted. Order numbers and amounts stay (bookkeeping).
@@ -12,7 +13,7 @@ What is kept, and for how long (also stated on the privacy page, /privacy):
   - Page pack emails: kept while the pack has pages left, deleted 1 year after it is used up.
 """
 from __future__ import annotations
-import logging, os, shutil, threading, time
+import json, logging, os, shutil, threading, time
 
 from app import config, db, jobs
 
@@ -25,7 +26,9 @@ OUTBOX_DAYS = 30
 PAYMENT_RAW_DAYS = 30
 INTEREST_DAYS = 365
 PACK_DAYS = 365
-UNPAID = ("proof", "not_workable", "failed", "cancelled")
+UNPAID = ("proof", "not_workable", "failed", "cancelled", "queued", "processing", "revising")
+PENDING_PACK_DAYS = 30
+UNSENT_EMAIL_DAYS = 90
 SCRUB = dict(email="", name="", purpose="", feedback="", ip=None, description=None, status_reason=None,
              notes=None, error=None, report=None, skipped=None)
 
@@ -47,27 +50,62 @@ def forget_order(oid: str, status: str | None = None):
 
 def run_once(now: float | None = None) -> dict:
     now = now or time.time()
-    done = {"unpaid": 0, "paid_files": 0, "paid_contact": 0}
-    for o in db.all_(f"SELECT id FROM orders WHERE status IN ({','.join('?' * len(UNPAID))}) "
+    done = {"expired": 0, "unpaid": 0, "paid_files": 0, "paid_contact": 0, "stray_folders": 0}
+    # unpaid orders (including ones stuck mid-conversion): delete everything; a proof becomes "expired" so its
+    # old link can't be paid for
+    for o in db.all_(f"SELECT id, status FROM orders WHERE status IN ({','.join('?' * len(UNPAID))}) "
                      "AND COALESCE(files_deleted,0)=0 AND created < ?", *UNPAID, now - UNPAID_FILES_DAYS * DAY):
-        forget_order(o["id"])
-        done["unpaid"] += 1
-    for o in db.all_("SELECT id FROM orders WHERE status IN ('paid','refunded') AND COALESCE(files_deleted,0)=0 AND paid_at < ?",
-                     now - PAID_FILES_DAYS * DAY):
+        expire = o["status"] in ("proof", "queued", "processing", "revising")
+        forget_order(o["id"], status="expired" if expire else None)
+        done["expired" if expire else "unpaid"] += 1
+    paid_when = "COALESCE(paid_at, updated, created)"        # orders set to paid by hand may have no payment date
+    for o in db.all_(f"SELECT id FROM orders WHERE status IN ('paid','refunded') AND COALESCE(files_deleted,0)=0 "
+                     f"AND {paid_when} < ?", now - PAID_FILES_DAYS * DAY):
         _delete_files(o["id"])
         db.run("UPDATE orders SET files_deleted=? WHERE id=?", now, o["id"])
         done["paid_files"] += 1
-    for o in db.all_("SELECT id FROM orders WHERE status IN ('paid','refunded') AND email != '' AND paid_at < ?",
+    for o in db.all_(f"SELECT id FROM orders WHERE status IN ('paid','refunded') AND email != '' AND {paid_when} < ?",
                      now - PAID_CONTACT_DAYS * DAY):
         forget_order(o["id"])
         done["paid_contact"] += 1
+    # folders with no order behind them (an upload that failed halfway), left alone for a day
+    root = os.path.dirname(jobs.order_dir("x"))
+    if os.path.isdir(root):
+        known = {r["id"] for r in db.all_("SELECT id FROM orders")}
+        for name in os.listdir(root):
+            path = os.path.join(root, name)
+            if name not in known and os.path.isdir(path) and os.path.getmtime(path) < now - DAY:
+                shutil.rmtree(path, ignore_errors=True)
+                done["stray_folders"] += 1
     db.run("UPDATE orders SET ip=NULL WHERE ip IS NOT NULL AND created < ?", now - IP_DAYS * DAY)
     db.run("DELETE FROM outbox WHERE sent IS NOT NULL AND sent < ?", now - OUTBOX_DAYS * DAY)
+    db.run("DELETE FROM outbox WHERE sent IS NULL AND created < ?", now - UNSENT_EMAIL_DAYS * DAY)
     db.run("UPDATE payments SET raw=NULL WHERE raw IS NOT NULL AND created < ?", now - PAYMENT_RAW_DAYS * DAY)
     db.run("UPDATE interest SET email=NULL, message=NULL WHERE created < ?", now - INTEREST_DAYS * DAY)
     db.run("UPDATE packs SET email='', note=NULL WHERE email != '' AND (pages_left <= 0 OR status != 'active') "
            "AND created < ?", now - PACK_DAYS * DAY)
+    db.run("UPDATE packs SET email='', status='expired' WHERE status='pending' AND created < ?",
+           now - PENDING_PACK_DAYS * DAY)
+    _write_status(now, done)
     return done
+
+
+def _write_status(now, done):
+    """Remember the last run, so the health check can show the clean-up is running."""
+    try:
+        prev = json.load(open(os.path.join(config.DATA_DIR, "retention.json")))
+    except (OSError, ValueError):
+        prev = {}
+    totals = {k: prev.get("totals", {}).get(k, 0) + v for k, v in done.items()}
+    with open(os.path.join(config.DATA_DIR, "retention.json"), "w") as f:
+        json.dump({"last_run": now, "last": done, "totals": totals}, f)
+
+
+def status() -> dict:
+    try:
+        return json.load(open(os.path.join(config.DATA_DIR, "retention.json")))
+    except (OSError, ValueError):
+        return {}
 
 
 def _loop():

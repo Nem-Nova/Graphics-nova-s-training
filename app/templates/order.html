@@ -108,6 +108,11 @@
 {% include "_downloads.html" %}
 <p>Your files stay available for 90 days after payment, then they are deleted.</p>
 
+{% elif o.status == 'expired' %}
+<h2>Proof expired</h2>
+<p>Proofs that aren't paid for are deleted after 30 days to protect your privacy. You weren't charged.
+<a href="/">Start a new order</a> whenever you're ready.</p>
+
 {% elif o.status == 'cancelled' %}
 <h2>Order cancelled</h2>
 <p>You weren't charged. <a href="/">Start a new order</a> whenever you're ready.</p>

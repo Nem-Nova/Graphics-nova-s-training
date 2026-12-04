@@ -736,7 +736,7 @@ def test_retention_schedule(site):
     db.run("UPDATE orders SET status='paid', paid_at=?, created=? WHERE id=?", _t.time() - 91 * day,
            _t.time() - 91 * day, paid)
     r = retention.run_once()
-    assert r["unpaid"] == 1 and r["paid_files"] == 1
+    assert r["expired"] == 1 and r["paid_files"] == 1
     o = db.one("SELECT * FROM orders WHERE id=?", old)
     assert o["email"] == "" and o["ip"] is None and not os.path.exists(jobs.order_dir(old))
     p = db.one("SELECT * FROM orders WHERE id=?", paid)
@@ -984,3 +984,30 @@ def test_bulk_actions_and_filters(site):
     _admin_post(client, "/admin/feedback/bulk", bulk_action="read", all_listed="1", show="unread")
     assert db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback' AND read=0")["n"] == 0
     assert "graphs please" in client.get("/admin/feedback.csv", auth=a).text
+
+
+def test_unpaid_proofs_expire_and_cleanup_covers_stuck_orders(site):
+    client, jobs, calls, db = site
+    from app import retention
+    import time as _t
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    stuck, _ = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))       # never converted
+    hand, _ = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(hand)
+    old = _t.time() - 31 * 86400
+    db.run("UPDATE orders SET created=? WHERE id IN (?, ?)", old, oid, stuck)
+    db.run("UPDATE orders SET status='paid', paid_at=NULL, updated=?, created=? WHERE id=?",
+           _t.time() - 91 * 86400, _t.time() - 91 * 86400, hand)
+    stray = os.path.join(os.path.dirname(jobs.order_dir("x")), "abcdef123456")
+    os.makedirs(stray)
+    os.utime(stray, (old, old))
+    r = retention.run_once()
+    assert r["expired"] == 2 and r["paid_files"] == 1 and r["stray_folders"] == 1
+    assert db.one("SELECT status FROM orders WHERE id=?", stuck)["status"] == "expired"
+    assert not os.path.exists(stray) and not os.path.exists(jobs.order_dir(hand))
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "Proof expired" in page and "Approve and pay" not in page
+    r = client.post(f"/o/{oid}/pay/paypal?t={t}", follow_redirects=False, headers={"origin": "https://graphics.test"})
+    assert "paypal.test" not in r.headers["location"]                                 # can't pay for it
+    assert client.get("/healthz").json()["data_cleanup"]["removed_so_far"]["expired"] == 2
