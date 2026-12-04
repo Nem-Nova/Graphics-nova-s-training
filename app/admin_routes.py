@@ -340,6 +340,10 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
     note = note.strip()[:500]
     now = time.time()
 
+    if o["status"] in ("deleted", "expired") and action not in ("note",):
+        return back(url, err=f"This order is {o['status']}: its files and details are gone, so only a private note "
+                             "can be added.")
+
     if action == "note":
         db.update_order(oid, admin_note=note)
         admin_log("order", oid, "note saved")

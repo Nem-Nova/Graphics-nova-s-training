@@ -1234,8 +1234,10 @@ def test_admin_guards_found_in_live_testing(site):
     page = client.get(f"/o/{oid}?t={t}").text
     assert "cancelled after it was paid" in page and "weren&#39;t charged" not in page and "weren't charged" not in page
     _admin_post(client, A, action="delete_files", confirm="1")
-    assert "no%20email" in _admin_post(client, A, action="resend").headers["location"]
+    assert "only%20a%20private%20note" in _admin_post(client, A, action="resend").headers["location"]
     assert "deleted" in _admin_post(client, A, action="instruct", instruction="x").headers["location"]
+    assert "only%20a%20private%20note" in _admin_post(client, A, action="cancel", confirm="1").headers["location"]
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "deleted"
 
 
 def test_csv_formulas_neutralised_and_past_discount_dates(site):
