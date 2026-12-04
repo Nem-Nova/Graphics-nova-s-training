@@ -15,8 +15,10 @@
     <label for="files">Pictures or PDF to convert</label>
     <p class="hint" id="files-hint">On a phone you can take a photo, pick from your photos, or choose a file. JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page. Please cover students' or children's names first; we only need the picture.</p>
     {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
+    {% if held %}<input type="hidden" name="draft" value="{{ held }}">
+    <p class="kept" id="files-kept" role="status">We kept your {{ 'file' if held_names|length == 1 else 'files' }}{% if held_names %}: {{ held_names|join(', ') }}{% endif %} ({{ held_pages }} page{{ 's' if held_pages != 1 }}). You don't need to choose {{ 'it' if held_names|length == 1 else 'them' }} again. To use different files, choose them below.</p>{% endif %}
     <input type="file" id="files" name="files" multiple accept="image/*,application/pdf,.pdf,.heic,.heif"
-      aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
+      aria-describedby="files-hint{{ ' files-error' if 'files' in err }}{{ ' files-kept' if held }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
   </div>
 
   <div class="field">

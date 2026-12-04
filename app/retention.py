@@ -77,6 +77,14 @@ def run_once(now: float | None = None) -> dict:
             if name not in known and os.path.isdir(path) and os.path.getmtime(path) < now - DAY:
                 shutil.rmtree(path, ignore_errors=True)
                 done["stray_folders"] += 1
+    # uploads held for a form that was never finished
+    drafts = os.path.join(config.DATA_DIR, "drafts")
+    if os.path.isdir(drafts):
+        for name in os.listdir(drafts):
+            path = os.path.join(drafts, name)
+            if os.path.isdir(path) and os.path.getmtime(path) < now - DAY:
+                shutil.rmtree(path, ignore_errors=True)
+                done["stray_folders"] += 1
     db.run("UPDATE orders SET ip=NULL WHERE ip IS NOT NULL AND created < ?", now - IP_DAYS * DAY)
     db.run("DELETE FROM outbox WHERE sent IS NOT NULL AND sent < ?", now - OUTBOX_DAYS * DAY)
     db.run("DELETE FROM outbox WHERE sent IS NULL AND created < ?", now - UNSENT_EMAIL_DAYS * DAY)

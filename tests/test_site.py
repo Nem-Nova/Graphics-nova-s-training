@@ -1082,3 +1082,22 @@ def test_start_page_and_friendly_errors(site):
     assert page.status_code == 404 and "<h1>Page not found</h1>" in page.text and "Start a new order" in page.text
     assert client.get("/nope", headers={"accept": "text/html"}).status_code == 404
     assert client.get("/o/abcdef123456/status.json?t=x").json()["detail"]
+
+
+def test_files_are_kept_when_another_field_needs_fixing(site):
+    client, jobs, calls, db = site
+    origin = {"origin": "https://graphics.test"}
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="oops")
+    assert r.status_code == 400 and "We kept your file: pythag_scan.jpg (1 page)" in r.text
+    held = re.search(r'name="draft" value="([^"]+)"', r.text).group(1)
+    r = client.post("/order", data={"email": "teacher@school.org", "rights": "yes", "code": "ueb2", "math_code": "ueb",
+                                    "draft": held}, headers=origin, follow_redirects=False)
+    assert r.status_code == 303
+    oid, t = ids(r)
+    assert db.one("SELECT source_pages FROM orders WHERE id=?", oid)["source_pages"] == 1
+    assert os.path.exists(os.path.join(jobs.order_dir(oid), "src-01.png"))
+    # the held files are used once; a made-up holding code gets nothing
+    r = client.post("/order", data={"email": "a@b.co", "rights": "yes", "draft": held}, headers=origin)
+    assert "Choose at least one picture" in r.text
+    r = client.post("/order", data={"email": "a@b.co", "rights": "yes", "draft": "../../etc"}, headers=origin)
+    assert "Choose at least one picture" in r.text

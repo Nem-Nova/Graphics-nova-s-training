@@ -614,7 +614,7 @@ def normalise_picture(data: bytes):
 async def create_order(request: Request, files: list[UploadFile] = File(default=[]),
                        email: str = Form(""), name: str = Form(""), purpose: str = Form(""),
                        code: str = Form("ueb2"), math_code: str = Form("ueb"), rights: str = Form(""),
-                       delivery: str = Form("digital"), test_key: str = Form("")):
+                       delivery: str = Form("digital"), test_key: str = Form(""), draft: str = Form("")):
     testing = test_key_ok(test_key)
     if not testing and security.record("order", client_ip(request), security.ORDERS_WINDOW) > security.ORDERS_MAX:
         return start_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
@@ -633,27 +633,49 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         errors.append(("math_code", "Choose a code for math."))
     if not rights:
         errors.append(("rights", "Confirm you have the right to make an accessible copy of this material."))
-    if not any(f.filename for f in files):
-        errors.append(("files", "Choose at least one picture or PDF to upload."))
-    oid = secrets.token_hex(6)
-    d = jobs.order_dir(oid)
-    if not errors:
-        os.makedirs(d, exist_ok=True)
+    # The pages are saved first, into a holding folder, so a mistake elsewhere on the form doesn't mean
+    # choosing (or taking) the photos again: the form remembers the folder and says the files were kept.
+    drafts = os.path.join(config.DATA_DIR, "drafts")
+    held, names, n = "", [], 0
+    if any(f.filename for f in files):
+        held = secrets.token_urlsafe(16)
+        hd = os.path.join(drafts, held)
+        os.makedirs(hd, exist_ok=True)
         try:
-            n = await run_in_threadpool(_save_upload_pages, files, d)   # keep the site responsive
+            n = await run_in_threadpool(_save_upload_pages, files, hd)   # keep the site responsive
             if n == 0:
                 raise ValueError("No pages with anything on them were found in your upload.")
+            names = [f.filename for f in files if f.filename][:40]
+            json.dump(names, open(os.path.join(hd, "names.json"), "w"))
         except ValueError as e:
-            errors.append(("files", str(e)))
-            import shutil; shutil.rmtree(d, ignore_errors=True)
+            errors.insert(0, ("files", str(e)))
+            import shutil; shutil.rmtree(hd, ignore_errors=True)
+            held = ""
+    elif re.fullmatch(r"[A-Za-z0-9_-]{20,30}", draft or "") and os.path.isdir(os.path.join(drafts, draft)):
+        held = draft
+        hd = os.path.join(drafts, held)
+        n = len([f for f in os.listdir(hd) if f.startswith("src-")])
+        try:
+            names = json.load(open(os.path.join(hd, "names.json")))
+        except (OSError, ValueError):
+            names = []
+    else:
+        errors.insert(0, ("files", "Choose at least one picture or PDF to upload."))
+    oid = secrets.token_hex(6)
+    d = jobs.order_dir(oid)
     ip = client_ip(request)
     if not errors:
         limit_msg = "" if testing else page_limits(n, email.strip(), ip)
         if limit_msg:
             errors.append(("files", limit_msg))
-            import shutil; shutil.rmtree(d, ignore_errors=True)
     if errors:
-        return start_page(request, status=400, errors=errors, form=form)
+        return start_page(request, status=400, errors=errors, form=form, held=held, held_names=names, held_pages=n)
+    os.makedirs(os.path.dirname(d), exist_ok=True)
+    os.rename(os.path.join(drafts, held), d)                # the held pages become the order's pages
+    try:
+        os.remove(os.path.join(d, "names.json"))
+    except OSError:
+        pass
     token = secrets.token_urlsafe(18)
     now = time.time()
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)
