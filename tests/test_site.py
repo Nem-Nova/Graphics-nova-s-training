@@ -1101,3 +1101,66 @@ def test_files_are_kept_when_another_field_needs_fixing(site):
     assert "Choose at least one picture" in r.text
     r = client.post("/order", data={"email": "a@b.co", "rights": "yes", "draft": "../../etc"}, headers=origin)
     assert "Choose at least one picture" in r.text
+
+
+def test_admin_instructions_to_claude_and_conversation(site, monkeypatch):
+    client, jobs, calls, db = site
+    seen = []
+    real = jobs.AI_READ
+
+    def spy(path, **kw):
+        seen.append(kw)
+        return real(path, **kw)
+    monkeypatch.setattr(jobs, "AI_READ", spy)
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], purpose="label the hypotenuse"))
+    jobs.process(oid)
+    page = client.get(f"/admin/order/{oid}", auth=("nem", "testpass")).text
+    assert "Work with Claude" in page and "label the hypotenuse" in page and "Send to Claude" in page
+    assert "Convert again" not in page
+
+    # empty instructions for a change are refused; nothing queued
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="instruct", instruction="  ", mode="revise")
+    assert "err=" in r.headers["location"]
+    # a real instruction: builds on the last plan, doesn't use a customer revision, customer not emailed
+    before_mail = db.one("SELECT COUNT(*) n FROM outbox")["n"]
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="instruct",
+                    instruction="Drop the gridlines and spell out Angle A.", mode="revise")
+    assert r.headers["location"].endswith("#claude") and "msg=" in r.headers["location"]
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "revising" and o["revisions"] == 0
+    jobs.process(oid)
+    assert seen[-1]["expert"] == "Drop the gridlines and spell out Angle A." and seen[-1]["previous"] is not None
+    assert "label the hypotenuse" in seen[-1]["history"]
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "proof" and not o["admin_instruction"]
+    assert db.one("SELECT COUNT(*) n FROM outbox")["n"] == before_mail          # quiet: customer not told
+    roles = [m["role"] for m in db.messages(oid)]
+    assert roles == ["customer", "claude", "admin", "claude"]
+
+    # start over, email the customer, from the conversation page
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="instruct", instruction="", mode="fresh",
+                    notify="1", return_to="conversation")
+    assert r.headers["location"].startswith(f"/admin/order/{oid}/conversation?msg=")
+    jobs.process(oid)
+    assert seen[-1]["previous"] is None and not seen[-1].get("expert")
+    assert db.one("SELECT COUNT(*) n FROM outbox")["n"] == before_mail + 1
+    conv = client.get(f"/admin/order/{oid}/conversation", auth=("nem", "testpass")).text
+    assert conv.count("<h3>") == 6 and "Start over from the original picture" in conv
+
+    # a paid order can be fixed: stays paid, price untouched, customer gets the new files
+    pid, pt = _paid_by_paypal(client, jobs)
+    price = db.one("SELECT price_cents FROM orders WHERE id=?", pid)["price_cents"]
+    _admin_post(client, f"/admin/order/{pid}/action", action="instruct", instruction="Bigger braille key.",
+                mode="revise", notify="1")
+    assert db.one("SELECT status_before FROM orders WHERE id=?", pid)["status_before"] == "paid"
+    jobs.process(pid)
+    o = db.one("SELECT * FROM orders WHERE id=?", pid)
+    assert o["status"] == "paid" and o["price_cents"] == price and not o["status_before"]
+    assert db.one("SELECT subject FROM outbox ORDER BY id DESC LIMIT 1")["subject"] == "Your updated tactile graphics are ready"
+    # bulk "start over" refuses paid orders
+    r = _admin_post(client, "/admin/orders/bulk", bulk_action="retry", ids=pid)
+    assert "Skipped" in client.get(r.headers["location"], auth=("nem", "testpass")).text or "err=" in r.headers["location"]
+    # deleted files: Claude can't work on it
+    _admin_post(client, f"/admin/order/{oid}/action", action="delete_files", confirm="yes")
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="instruct", instruction="x", mode="revise")
+    assert "err=" in r.headers["location"]

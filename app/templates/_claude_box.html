@@ -1,0 +1,38 @@
+{# Conversation with Claude about one order, plus the reply box. Needs: o, chat, can_instruct; optional full_page. #}
+{% set who = {'customer': 'Customer', 'admin': 'You', 'claude': 'Claude'} %}
+{% if not full_page and chat_total and chat_total > chat|length %}
+<p>Showing the latest {{ chat|length }} of {{ chat_total }} messages. <a href="/admin/order/{{ o.id }}/conversation">Open the whole conversation</a>.</p>
+{% endif %}
+{% if chat %}
+<ol class="chat">
+{% for m in chat %}
+  <li class="chat-{{ m.role }}">
+    <h3>{{ who.get(m.role, m.role) }}, {{ m.created|datefmt }}</h3>
+    {% for para in m.text.split('\n\n') %}<p>{% for line in para.split('\n') %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endfor %}
+  </li>
+{% endfor %}
+</ol>
+{% else %}
+<p>No conversation yet. Orders placed before this feature started only show what happens from now on.</p>
+{% endif %}
+
+{% if o.status in ('queued', 'processing', 'revising') %}
+<p class="status" role="status">Claude is working on this order now. Refresh in a minute or two to see the reply.</p>
+{% elif can_instruct %}
+<form method="post" action="/admin/order/{{ o.id }}/action" class="claude-box">
+  <input type="hidden" name="action" value="instruct">
+  {% if full_page %}<input type="hidden" name="return_to" value="conversation">{% endif %}
+  <label for="instruction-{{ o.id }}">Your instructions to Claude</label>
+  <p class="hint" id="instruction-hint-{{ o.id }}">Write it the way you'd tell a transcriber, for example: "Drop the gridlines, label the x axis Time in seconds, and move the key to its own page." Claude treats your instructions as the expert's word: they win over the customer's earlier requests and Claude's own defaults. This doesn't use up any of the customer's revisions.</p>
+  <textarea id="instruction-{{ o.id }}" name="instruction" rows="6" maxlength="4000" aria-describedby="instruction-hint-{{ o.id }}"></textarea>
+  <fieldset>
+    <legend>What should Claude start from?</legend>
+    <label><input type="radio" name="mode" value="revise" checked> Change the current version (keeps everything you don't mention)</label>
+    <label><input type="radio" name="mode" value="fresh"> Start over from the original picture (instructions are optional)</label>
+  </fieldset>
+  <label><input type="checkbox" name="notify" value="1"> Email the customer when the new version is ready{% if o.status == 'paid' %} (they've paid, so they get the new files with no new charge){% else %} (leave unticked to check it yourself first){% endif %}</label>
+  <button type="submit">Send to Claude</button>
+</form>
+{% else %}
+<p>Claude can't work on this order{% if o.files_deleted %}: its pictures have been deleted{% endif %}.</p>
+{% endif %}

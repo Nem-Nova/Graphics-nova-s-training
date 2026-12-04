@@ -15,6 +15,7 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(admin)])
 
 ADMIN_FILE = re.compile(r"^(scene|raw)-\d+\.json$|^tactile(-viewplus|-lines)?\.pdf$|^tactile-index\.zip$"
                         r"|^tactile\.brf$|^src-\d+\.png$")
+INSTRUCTABLE = ("proof", "not_workable", "failed", "cancelled", "paid")
 SETTABLE = ("queued", "proof", "paid", "cancelled", "refunded", "not_workable", "failed")
 COST_URL, USAGE_URL = "https://platform.claude.com/cost", "https://platform.claude.com/usage"
 
@@ -47,9 +48,11 @@ def cents(text: str) -> int | None:
 
 
 def back(url: str, msg: str = "", err: str = ""):
+    url, _, frag = url.partition("#")
     sep = "&" if "?" in url else "?"
     q = (f"msg={quote(msg[:300])}" if msg else "") + (f"&err={quote(err[:300])}" if err else "")
-    return RedirectResponse(f"{url}{sep}{q.lstrip('&')}" if q else url, status_code=303)
+    out = f"{url}{sep}{q.lstrip('&')}" if q else url
+    return RedirectResponse(out + (f"#{frag}" if frag else ""), status_code=303)
 
 
 def ai_cost(o) -> float:
@@ -232,7 +235,8 @@ async def orders_bulk(request: Request):
         # bulk cancel never cancels a paid order (refund those one by one); bulk delete needs the tick passed on
         r = order_action(oid, action=action, confirm=form.get("confirm", "") if action == "delete_files" else "",
                          amount="", note=form.get("note", ""),
-                         status=form.get("status", ""), notify=form.get("notify", ""), pages="")
+                         status=form.get("status", ""), notify=form.get("notify", ""), pages="",
+                         instruction="", mode="fresh", return_to="")
         problem = _err_of(r)
         if problem:
             skipped.append(f"{oid} ({problem})")
@@ -262,16 +266,31 @@ def order_detail(request: Request, oid: str, msg: str = "", err: str = ""):
                 notes=json.loads(o["notes"] or "[]"), skipped=json.loads(o.get("skipped") or "[]"),
                 status_text=STATUS_TEXT.get(o["status"], o["status"]), link=order_link(o), email_link=order_mailto(o),
                 final=discounts.final_cents(o), off=discounts.order_discount(o), paid_money=paid_total(o),
-                statuses=SETTABLE, has_files="tactile.pdf" in files)
+                statuses=SETTABLE, has_files="tactile.pdf" in files,
+                chat=db.messages(oid, limit=6), chat_total=len(db.messages(oid)), can_instruct=can_instruct(o))
+
+
+def can_instruct(o) -> bool:
+    return o["status"] in INSTRUCTABLE and not o.get("files_deleted") and os.path.isdir(jobs.order_dir(o["id"]))
+
+
+@router.get("/order/{oid}/conversation", response_class=HTMLResponse)
+def order_conversation(request: Request, oid: str, msg: str = "", err: str = ""):
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    if not o:
+        raise HTTPException(404)
+    return page(request, "admin_conversation.html", o=o, chat=db.messages(oid), msg=msg, err=err,
+                can_instruct=can_instruct(o), status_text=STATUS_TEXT.get(o["status"], o["status"]))
 
 
 @router.post("/order/{oid}/action")
 def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amount: str = Form(""),
-                 note: str = Form(""), status: str = Form(""), notify: str = Form(""), pages: str = Form("")):
+                 note: str = Form(""), status: str = Form(""), notify: str = Form(""), pages: str = Form(""),
+                 instruction: str = Form(""), mode: str = Form("revise"), return_to: str = Form("")):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if not o:
         raise HTTPException(404)
-    url = f"/admin/order/{oid}"
+    url = f"/admin/order/{oid}/conversation" if return_to == "conversation" else f"/admin/order/{oid}"
     note = note.strip()[:500]
     now = time.time()
 
@@ -280,13 +299,35 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
         admin_log("order", oid, "note saved")
         return back(url, "Note saved.")
 
-    if action == "retry":
-        if o["status"] not in ("failed", "not_workable", "proof", "cancelled"):
-            return back(url, err="Only failed, unconvertible, proof or cancelled orders can be converted again.")
-        db.update_order(oid, status="queued", error=None)
+    if action in ("retry", "instruct"):
+        text = instruction.strip()[:4000]
+        if action == "retry":                # bulk "start over": never re-runs paid orders; customer gets the result
+            text, mode, notify = "", "fresh", "1"
+            if o["status"] == "paid":
+                return back(url, err="Paid orders are only re-run one at a time, from the order page.")
+        if o["status"] not in INSTRUCTABLE:
+            return back(url, err="Claude can't work on this order right now. It's either converting already or "
+                                 "hasn't been converted yet.")
+        if o.get("files_deleted") or not os.path.isdir(jobs.order_dir(oid)):
+            return back(url, err="This order's pictures have been deleted, so Claude can't work on it again.")
+        if mode not in ("revise", "fresh"):
+            mode = "revise"
+        if mode == "revise" and not text:
+            return back(url, err="Type your instructions for Claude first, or choose to start over from the "
+                                 "original picture.")
+        if mode == "revise" and not any(f.startswith("scene-") for f in os.listdir(jobs.order_dir(oid))):
+            mode = "fresh"                       # nothing to build on yet
+        paid = o["status"] == "paid"
+        db.add_message(oid, "admin", (text or "Start over from the original picture, no extra instructions.")
+                       + (" [starting over from the original picture]" if text and mode == "fresh" else ""))
+        db.update_order(oid, status="revising" if mode == "revise" else "queued", error=None,
+                        admin_instruction=text or None, admin_mode=mode, admin_notify=1 if notify else 0,
+                        status_before="paid" if paid else None)
         jobs.enqueue(oid)
-        admin_log("order", oid, "sent back for conversion")
-        return back(url, "Sent back for conversion. Refresh in a minute or two.")
+        admin_log("order", oid, f"sent to Claude ({'builds on the last version' if mode == 'revise' else 'starts over'}"
+                                f"{', customer will be emailed' if notify else ', customer not told'})")
+        return back(url + ("" if return_to == "conversation" else "#claude"), "Sent to Claude. The new version is usually ready in one to three minutes; "
+                                     "refresh this page to see Claude's reply.")
 
     if action == "resend":
         if o["status"] in ("paid",):
@@ -395,7 +436,8 @@ def order_file(oid: str, name: str):
 # kept for old links and scripts
 @router.post("/order/{oid}/retry")
 def order_retry(oid: str):
-    return order_action(oid, action="retry", confirm="", amount="", note="", status="", notify="", pages="")
+    return order_action(oid, action="retry", confirm="", amount="", note="", status="", notify="", pages="",
+                        instruction="", mode="fresh", return_to="")
 
 
 # ------------------------------------------------------------------ packs

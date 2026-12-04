@@ -50,7 +50,15 @@ def _loop():
             process(oid)
         except Exception:
             log.error("order %s failed:\n%s", oid, traceback.format_exc())
-            db.update_order(oid, status="failed", error=traceback.format_exc()[-2000:])
+            before = (db.one("SELECT status_before FROM orders WHERE id=?", oid) or {}).get("status_before")
+            if before == "paid":               # an admin re-run of a paid order broke: the customer keeps what they had
+                db.update_order(oid, status="paid", error=traceback.format_exc()[-2000:], admin_instruction=None,
+                                admin_mode=None, admin_notify=0, status_before=None)
+                db.add_message(oid, "claude", "The new conversion failed with a technical error, so the order "
+                               "keeps its earlier files. See Error below.")
+            else:
+                db.update_order(oid, status="failed", error=traceback.format_exc()[-2000:], admin_instruction=None,
+                                admin_mode=None, admin_notify=0, status_before=None)
             o = db.one("SELECT * FROM orders WHERE id=?", oid)
             if o:
                 subject, body = emails.owner_failed(o)
@@ -65,6 +73,13 @@ def process(oid: str):
     if not o or o["status"] not in ("queued", "processing", "revising"):
         return
     revising = o["status"] == "revising"
+    expert = o.get("admin_instruction") or ""             # instructions typed by the admin, if this run is theirs
+    admin_run = bool(o.get("admin_mode"))                 # started from the admin's "Work with Claude" box
+    was_paid = admin_run and o.get("status_before") == "paid"
+    history = ""
+    if expert:
+        history = "\n".join(f"- {m['role']}: {m['text'][:600]}" for m in db.messages(oid)[:-1]
+                             if m["role"] in ("customer", "admin"))
     db.update_order(oid, status="processing")
     d = order_dir(oid)
     pages = sorted(f for f in os.listdir(d) if f.startswith("src-") and f.endswith(".png"))
@@ -82,8 +97,12 @@ def process(oid: str):
         scene = None
         for attempt in range(2):                   # one bad page shouldn't sink the whole order
             try:
-                scene = AI_READ(prepared, purpose=o["purpose"] or "",
-                                feedback=(o["feedback"] or "") if revising else "", previous=previous)
+                if expert:
+                    scene = AI_READ(prepared, purpose=o["purpose"] or "", feedback="", previous=previous,
+                                    expert=expert, history=history)
+                else:
+                    scene = AI_READ(prepared, purpose=o["purpose"] or "",
+                                    feedback=(o["feedback"] or "") if revising else "", previous=previous)
                 break
             except Exception:
                 log.warning("page %s of %s failed (attempt %s):\n%s", i, oid, attempt + 1, traceback.format_exc())
@@ -138,13 +157,19 @@ def process(oid: str):
     if page_errors:
         db.update_order(oid, error="\n".join(page_errors)[-4000:])
     description = "\n\n".join(sc.get("description", "") for sc in scenes if sc.get("description"))
+    _claude_reply(oid, scenes, notes, len(pdfs))
+    if not pdfs and was_paid:                 # an admin retry of a paid order that didn't work: keep what they had
+        db.update_order(oid, status="paid", admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+        return
     if not pdfs:
         db.update_order(oid, status="not_workable", description=description, skipped=json.dumps(skipped),
                         status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
                         notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0)
         o = db.one("SELECT * FROM orders WHERE id=?", oid)
-        mailer.send(o["email"], "We couldn't make a tactile graphic from your upload",
-                    emails.not_workable(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"))
+        db.update_order(oid, admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+        if not admin_run or o.get("admin_notify"):
+            mailer.send(o["email"], "We couldn't make a tactile graphic from your upload",
+                        emails.not_workable(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"))
         return
     final = os.path.join(d, "tactile.pdf")
 
@@ -165,15 +190,47 @@ def process(oid: str):
     prev = os.path.join(d, "preview")
     shutil.rmtree(prev, ignore_errors=True)
     n_tactile = len(previews(final, prev))
+    notify = bool(o.get("admin_notify"))
+    if was_paid:                    # fixing a paid order: new files, same payment, nothing to approve again
+        db.update_order(oid, status="paid", description=description, notes=json.dumps(notes),
+                        report=json.dumps(reports), tactile_pages=n_tactile,
+                        error=("\n".join(page_errors)[-4000:] or None),
+                        admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+        if notify:
+            o = db.one("SELECT * FROM orders WHERE id=?", oid)
+            mailer.send(o["email"], "Your updated tactile graphics are ready",
+                        "We've updated your tactile graphics. Download the new files here:\n"
+                        f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}" + emails.SIGN)
+        return
     db.update_order(oid, status="proof", description=description, notes=json.dumps(notes),
                     report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
                     tactile_pages=n_tactile, price_cents=order_price_cents(workable),
                     error=("\n".join(page_errors)[-4000:] or None),
-                    skipped=json.dumps(skipped) if skipped else None, partial_ok=0)
+                    skipped=json.dumps(skipped) if skipped else None, partial_ok=0,
+                    admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    if admin_run and not notify:    # the admin is refining it quietly; the customer hears nothing yet
+        return
     mailer.send(o["email"], "Your tactile graphics proof is ready" if not skipped else
                 "Your proof is ready: please check the pages we couldn't convert",
                 emails.proof_ready(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}", o, skipped))
     if skipped:
         mailer.send(config.NOTIFY_EMAIL, f"Tactile order {oid}: {len(skipped)} of {len(pages)} pages skipped, "
                     f"waiting for the customer", emails.owner_partial(o, skipped))
+
+
+def _claude_reply(oid, scenes, notes, n_pdfs):
+    """Record what Claude made this round, for the admin's conversation view."""
+    parts = []
+    for i, sc in enumerate(scenes, 1):
+        bits = [f"Page {i}: {sc.get('title') or 'untitled'} ({sc.get('status', 'ok')})"]
+        if sc.get("status_reason"):
+            bits.append(f"Why: {sc['status_reason']}")
+        if sc.get("description"):
+            bits.append(sc["description"][:1500])
+        parts.append("\n".join(bits))
+    if notes:
+        parts.append("Notes for the customer:\n" + "\n".join(f"- {n}" for n in notes[:12]))
+    if not parts:
+        parts.append("No page could be read.")
+    db.add_message(oid, "claude", "\n\n".join(parts))

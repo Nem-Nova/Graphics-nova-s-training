@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Admin: conversation for order {{ o.id }}{% endblock %}
+{% block main %}
+<h1>Conversation for order {{ o.id }}</h1>
+{% include "_admin_nav.html" %}
+<p><a href="/admin/order/{{ o.id }}">Back to order {{ o.id }}</a></p>
+<p class="status">Status: {{ o.status }}. {{ status_text }}</p>
+<h2>Messages, oldest first</h2>
+{% set full_page = True %}
+{% include "_claude_box.html" %}
+{% endblock %}

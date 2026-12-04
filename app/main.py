@@ -682,6 +682,8 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
               VALUES(?,?,?,?,?,?,?,?,?,?,?)""", oid, token, email.strip(), name.strip()[:100], now, now,
            "queued", code, math_code, purpose.strip()[:1500], n)
     db.run("UPDATE orders SET ip=?, test=? WHERE id=?", ip[:64], 1 if testing else 0, oid)
+    db.add_message(oid, "customer", f"Placed the order ({n} page{'s' if n != 1 else ''}). What the reader needs: "
+                   f"{purpose.strip()[:1500] or '(not given)'}")
     jobs.enqueue(oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={token}"
     n_pages = (db.one("SELECT source_pages FROM orders WHERE id=?", oid) or {}).get("source_pages") or 0
@@ -739,6 +741,7 @@ def revise(oid: str, t: str = "", feedback: str = Form("")):
     if o["revisions"] >= config.MAX_REVISIONS:
         return RedirectResponse(f"/o/{oid}?t={t}&msg=revision_limit", status_code=303)
     db.update_order(oid, status="revising", feedback=feedback.strip()[:2000], revisions=o["revisions"] + 1)
+    db.add_message(oid, "customer", f"Asked for changes: {feedback.strip()[:2000]}")
     jobs.enqueue(oid)
     return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
 

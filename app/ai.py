@@ -129,16 +129,27 @@ def prepare_image(path_in: str, path_out: str) -> tuple[int, int]:
 
 
 def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
-              api_key: str | None = None, client: httpx.Client | None = None) -> dict:
+              api_key: str | None = None, client: httpx.Client | None = None, expert: str = "",
+              history: str = "") -> dict:
     api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
     import cv2
     h, w = cv2.imread(image_path).shape[:2]
     data = base64.standard_b64encode(open(image_path, "rb").read()).decode()
     text = (f"Image size: {w} x {h} pixels.\n"
             f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n")
+    if history:
+        text += f"\nEarlier in this order (oldest first):\n{history[:6000]}\n"
+    if expert:
+        text += ("\nINSTRUCTIONS FROM NOVA'S TRAINING'S TACTILE GRAPHICS EXPERT (a certified assistive technology "
+                 "instructor who reads tactile graphics by touch). Follow them exactly; where they conflict with the "
+                 f"general guidance or with the customer's earlier requests, they win:\n{expert}\n")
     if previous is not None:
-        text += ("\nYour previous plan is below. The customer asked for these changes; revise the plan accordingly "
-                 f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
+        if expert and not feedback:
+            text += ("\nYour previous plan is below. Revise it to follow the expert's instructions and keep everything "
+                     f"else:\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
+        else:
+            text += ("\nYour previous plan is below. The customer asked for these changes; revise the plan accordingly "
+                     f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
     text += "\nCall submit_tactile_plan with the plan."
     body = {
         "model": MODEL, "max_tokens": 32000, "system": SYSTEM,

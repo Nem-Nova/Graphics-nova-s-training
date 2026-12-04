@@ -17,6 +17,11 @@
   {% if o.token %}<li><a href="{{ link }}">Customer's order page</a> (what they see)</li>{% endif %}
 </ul>
 
+<h2 id="claude">Work with Claude</h2>
+<p>Everything said about this order, oldest first: what the customer asked for, your instructions, and what Claude made each time. Reply as many times as you like. Each reply makes a new version.</p>
+{% include "_claude_box.html" %}
+<p><a href="/admin/order/{{ o.id }}/conversation">Open the whole conversation on its own page</a></p>
+
 <h2>Actions</h2>
 
 <h3>Private note</h3>
@@ -78,13 +83,7 @@
 </form>
 {% endif %}
 
-{% if o.status in ('failed','not_workable','proof','cancelled') and o.token %}
-<h3>Convert again</h3>
-<form method="post" action="/admin/order/{{ o.id }}/action">
-  <input type="hidden" name="action" value="retry">
-  <button type="submit">Convert again</button>
-</form>
-{% endif %}
+
 
 <h3>Change status</h3>
 <form method="post" action="/admin/order/{{ o.id }}/action">

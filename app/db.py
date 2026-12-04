@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS refunds(
 CREATE TABLE IF NOT EXISTS discounts(
   code TEXT PRIMARY KEY, kind TEXT, value INTEGER, max_uses INTEGER, uses INTEGER DEFAULT 0, expires REAL,
   active INTEGER DEFAULT 1, note TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS order_messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, oid TEXT, created REAL, role TEXT, text TEXT);
+CREATE INDEX IF NOT EXISTS order_messages_oid ON order_messages(oid);
 CREATE TABLE IF NOT EXISTS sent_notices(
   kind TEXT, ref TEXT, key TEXT, sent REAL, PRIMARY KEY(kind, ref, key));
 CREATE TABLE IF NOT EXISTS admin_log(
@@ -56,7 +59,8 @@ def conn():
             c.execute("ALTER TABLE orders ADD COLUMN ip TEXT")
         if "skipped" not in ocols:
             c.execute("ALTER TABLE orders ADD COLUMN skipped TEXT")
-        for col, typ in (("no_reminders", "INTEGER DEFAULT 0"), ("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
+        for col, typ in (("admin_instruction", "TEXT"), ("admin_mode", "TEXT"), ("admin_notify", "INTEGER DEFAULT 0"),
+                         ("status_before", "TEXT"), ("no_reminders", "INTEGER DEFAULT 0"), ("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
                          ("discount_cents", "INTEGER DEFAULT 0")):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
@@ -91,3 +95,15 @@ def update_order(oid, **kw):
     kw["updated"] = time.time()
     cols = ", ".join(f"{k}=?" for k in kw)
     run(f"UPDATE orders SET {cols} WHERE id=?", *kw.values(), oid)
+
+
+def add_message(oid: str, role: str, text: str):
+    """One line of an order's conversation: role is customer, admin or claude."""
+    if text and text.strip():
+        run("INSERT INTO order_messages(oid, created, role, text) VALUES(?,?,?,?)", oid, time.time(), role,
+            text.strip()[:8000])
+
+
+def messages(oid: str, limit: int | None = None) -> list:
+    rows = all_("SELECT * FROM order_messages WHERE oid=? ORDER BY id", oid)
+    return rows[-limit:] if limit else rows

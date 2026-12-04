@@ -46,6 +46,7 @@ def forget_order(oid: str, status: str | None = None):
     vals = list(SCRUB.values()) + [time.time(), time.time()] + ([status] if status else [])
     db.run(f"UPDATE orders SET {sets} WHERE id=?", *vals, oid)
     db.run("UPDATE outbox SET body='(deleted)', reply_to=NULL, to_addr=NULL WHERE body LIKE ?", f"%/o/{oid}?%")
+    db.run("DELETE FROM order_messages WHERE oid=?", oid)
 
 
 def run_once(now: float | None = None) -> dict:
@@ -54,7 +55,7 @@ def run_once(now: float | None = None) -> dict:
     # unpaid orders (including ones stuck mid-conversion): delete everything; a proof becomes "expired" so its
     # old link can't be paid for
     for o in db.all_(f"SELECT id, status FROM orders WHERE status IN ({','.join('?' * len(UNPAID))}) "
-                     "AND COALESCE(files_deleted,0)=0 AND created < ?", *UNPAID, now - UNPAID_FILES_DAYS * DAY):
+                     "AND COALESCE(files_deleted,0)=0 AND COALESCE(status_before,'') != 'paid' AND created < ?", *UNPAID, now - UNPAID_FILES_DAYS * DAY):
         expire = o["status"] in ("proof", "queued", "processing", "revising")
         forget_order(o["id"], status="expired" if expire else None)
         done["expired" if expire else "unpaid"] += 1
