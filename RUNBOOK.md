@@ -35,6 +35,8 @@ additional page, 10-page pack $40, 25-page pack $90 (app/config.py).
 Push to `main`. Every 5 minutes `nova-graphics-update.timer` runs `deploy/update.sh`: fetch, install requirements,
 run `pytest`; if tests fail or the site doesn't answer, it rolls back. Log: `/var/log/nova-graphics-update.log`,
 failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytest -q` before pushing.
+The update waits (up to 30 minutes) while an order is converting, so a restart never pays for an AI reading
+twice. After each update it writes `VERSION`; https://graphics.novastraining.com/healthz shows the live commit.
 
 ## How it works (code map)
 
@@ -73,6 +75,15 @@ failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytes
   `deploy/nginx-graphics.conf`.
 - **Braille or layout wrong**: add the page as a test fixture, reproduce with `build_pdf`, fix in `app/convert.py`
   or `engine/tactile.py`. Never shrink figures or braille to fit; split across pages instead.
+- **Customer says their file was refused**: the message says why. Refused on purpose: damaged or password-
+  protected PDFs, blank pictures, pictures under 100 px, strips longer than 12:1, and pictures over 80 megapixels
+  (memory safety). Blank PDF pages are skipped and not charged. Limits are in `normalise_picture` and
+  `_save_upload_pages` in `app/main.py`.
+- **Text in another writing system** (Cyrillic, Chinese, Arabic...): UEB can't show it. It is left out with a note;
+  a page that is mostly such text is declined without charge. The AI is told never to translate unless the
+  customer's purpose asks for it. Offering braille in other languages would mean adding liblouis tables.
+- **Testing changes against real material**: `fuzz.py` (damaged AI plans) and `cmp.py`-style re-renders of saved
+  `scene-N.json` files from the admin order page let you check layout changes without paying for AI readings.
 - **PayPal**: sandbox only accepts PayPal's fake sandbox accounts (developer.paypal.com > Testing Tools >
   Sandbox Accounts). Real accounts fail there by design.
 
