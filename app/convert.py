@@ -266,6 +266,21 @@ class Layout:
     def room(self):
         return PAGE_H - MARGIN - KEY_RESERVE - self.y
 
+    def keep_with_figure(self, segments, fig):
+        """A short heading right before a figure starts a new page with it, rather than being left
+        alone at the bottom of a page while its figure goes to the next one."""
+        lines = math.ceil(len(self.cells(segments)) / 30)
+        if 0 < lines <= 3:
+            fig["_after_heading"] = True
+        if lines == 0 or lines > 3 or getattr(self.page, "closed", False) or self.y <= self.page.top + 1:
+            return
+        s_full, bh = self._scale(fig, MARGIN + self._num_w(fig), PAGE_W - MARGIN)
+        fig_h = bh * s_full * (0.7 if len(fig.get("labels", [])) <= 12 else 1) + 2*FIG_PAD
+        text_h = lines * LINE_PITCH
+        full = PAGE_H - MARGIN - KEY_RESERVE - self.page.top
+        if text_h + fig_h > self.room() + (0 if self.page.key else KEY_RESERVE) and text_h + fig_h <= full:
+            self.new_page()
+
     def add_text(self, segments):
         cells = self.cells(segments)
         if not cells:
@@ -322,7 +337,8 @@ class Layout:
         same size it would have full width (figures are never shrunk to share a row)."""
         num_w = self._num_w(fig)
         s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
-        if (fig.get("_solo") and len(fig.get("labels", [])) <= 12   # crowded figures keep their room
+        if ((fig.get("_solo") or fig.get("_after_heading"))
+                and len(fig.get("labels", [])) <= 12                # crowded figures keep their room
                 and not getattr(self.page, "closed", False) and self.y > self.page.top + 1):
             # A page's only figure may shrink a little (never below 70%) to sit under its instructions
             # instead of leaving them alone on a page.
@@ -537,8 +553,11 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
     if len(figs) == 1:
         figs[0]["_solo"] = True
-    for it in items:
+    for k, it in enumerate(items):
         if it["type"] == "text":
+            nxt = items[k + 1] if k + 1 < len(items) else None
+            if nxt and nxt["type"] == "figure" and nxt.get("shapes"):
+                lay.keep_with_figure(it["segments"], nxt)
             lay.add_text(it["segments"])
         elif it["type"] == "figure" and it.get("shapes"):
             lay.add_figure(it)
