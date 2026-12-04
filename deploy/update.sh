@@ -11,6 +11,18 @@ OLD=$(G rev-parse HEAD)
 G fetch -q origin main || { echo "$(date -Is) fetch failed"; exit 0; }
 NEW=$(G rev-parse origin/main)
 [ "$OLD" = "$NEW" ] && exit 0
+# Don't restart in the middle of a conversion (it would be redone and its AI reading paid for twice).
+# Wait for a quiet moment, but never more than 30 minutes.
+DATA_DIR=$(grep -s '^DATA_DIR=' /etc/nova-graphics.env | cut -d= -f2-); DATA_DIR=${DATA_DIR:-/var/lib/nova-graphics}
+BUSY=$(python3 - "$DATA_DIR" <<'PY' 2>/dev/null
+import sqlite3, sys, time, os
+p = os.path.join(sys.argv[1], "graphics.db")
+c = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+print(c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('processing','revising') AND updated > ?",
+                (time.time() - 1800,)).fetchone()[0])
+PY
+)
+if [ "${BUSY:-0}" != "0" ]; then echo "$(date -Is) $BUSY order(s) converting; update waits"; exit 0; fi
 echo "$(date -Is) updating $OLD -> $NEW"
 G reset -q --hard "$NEW"
 .venv/bin/pip install -q -r requirements.txt
@@ -18,10 +30,11 @@ if ! .venv/bin/python -m pytest -q tests/ >/tmp/nova-graphics-tests.log 2>&1; th
   echo "$(date -Is) tests FAILED on $NEW, rolling back"; tail -20 /tmp/nova-graphics-tests.log
   G reset -q --hard "$OLD"; exit 1
 fi
+G rev-parse --short HEAD > VERSION
 systemctl restart nova-graphics; sleep 4
 if ! curl -fsS -o /dev/null http://127.0.0.1:8010/; then
   echo "$(date -Is) site not answering on $NEW, rolling back"
-  G reset -q --hard "$OLD"; systemctl restart nova-graphics; exit 1
+  G reset -q --hard "$OLD"; G rev-parse --short HEAD > VERSION; systemctl restart nova-graphics; exit 1
 fi
 echo "$(date -Is) live on $NEW"
 # Keep nginx's upload limit in step with the app (the installed file also has certbot's HTTPS lines, so edit in place).

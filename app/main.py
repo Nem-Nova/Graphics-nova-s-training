@@ -249,6 +249,11 @@ def healthz():
     global _VERSION
     if _VERSION is None:
         try:
+            _VERSION = open(os.path.join(os.path.dirname(HERE), "VERSION")).read().strip() or None
+        except OSError:
+            pass
+    if _VERSION is None:
+        try:
             import subprocess
             _VERSION = subprocess.run(["git", "-C", os.path.dirname(HERE), "rev-parse", "--short", "HEAD"],
                                       capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
