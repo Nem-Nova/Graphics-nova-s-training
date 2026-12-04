@@ -190,8 +190,10 @@ def target_long_side(fig):
     """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels."""
     if fig.get("_solo") or fig.get("kind") == "artwork":
         return 186.0
-    n = len(fig.get("labels", [])) * 8 + len(fig["shapes"]) * 3
-    return float(np.clip(60 + n, 90, 186))
+    labels, shapes = len(fig.get("labels", [])), len(fig["shapes"])
+    if labels <= 4 and shapes <= 10:
+        return float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
+    return float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
 
 
 class Layout:
@@ -240,6 +242,12 @@ class Layout:
         full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*FIG_PAD
         return min(s, full_h / bh), bh
 
+    def _num_w(self, fig):
+        """Width kept left of a figure for its problem number: just the number's braille plus a gap."""
+        if not fig.get("number"):
+            return 6
+        return len(self.cells([{"text": fig["number"]}])) * CELL_PITCH + 6
+
     def _label_room(self, fig):
         w = 0.0
         for lb in fig.get("labels", []):
@@ -249,7 +257,7 @@ class Layout:
     def add_figure(self, fig):
         """Place a figure full width, or beside the previous figure when it fits there at the
         same size it would have full width (figures are never shrunk to share a row)."""
-        num_w = 34 if fig.get("number") else 6
+        num_w = self._num_w(fig)
         s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
         if fig.get("_solo") and not getattr(self.page, "closed", False) and self.y > self.page.top + 1:
             # A page's only figure may shrink a little (never below 70%) to sit under its instructions
@@ -260,14 +268,13 @@ class Layout:
         prev = getattr(self, "_row", None)
         if prev and prev["page"] is self.page:
             col_l = PAGE_W / 2 + 2
-            s_col, _ = self._scale(fig, col_l + num_w, PAGE_W - MARGIN)
             (mx, _), (Mx, _) = figure_bbox(fig)
-            fits_w = (Mx - mx) * s_full + 2 * self._label_room(fig) + num_w + 8 <= PAGE_W - MARGIN - col_l
-            fits_h = bh * s_full + 2*FIG_PAD <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
-            if s_col >= s_full - 1e-9 and fits_w and fits_h:
+            fits_w = (Mx - mx) * s_full + 6 + 6 <= PAGE_W - MARGIN - col_l      # number goes above
+            fits_h = bh * s_full + 2*FIG_PAD + LINE_PITCH <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
+            if fits_w and fits_h:
                 trial = copy.deepcopy(self.page)
                 n_notes = len(self.notes)
-                h = self._draw(trial, fig, col_l, PAGE_W - MARGIN, prev["top"], s_full)
+                h = self._draw(trial, fig, col_l, PAGE_W - MARGIN, prev["top"], s_full, num_above=True)
                 if h is not None and len(self.notes) == n_notes and self._clear(trial):
                     self.pages[-1] = self.page = trial
                     self.y = max(self.y, prev["top"] + h)
@@ -296,13 +303,11 @@ class Layout:
         # Draw in the left half when narrow enough, so the next figure can sit beside it.
         (mx, _), (Mx, _) = figure_bbox(fig)
         half_r = PAGE_W / 2 - 2
-        s_half, _ = self._scale(fig, MARGIN + num_w, half_r)
-        narrow = (s_half >= s_full - 1e-9 and
-                  (Mx - mx) * s_full + 2 * self._label_room(fig) + num_w + 8 <= half_r - MARGIN)
-        if narrow:
+        narrow = (Mx - mx) * s_full + 6 + 6 <= half_r - MARGIN               # number goes above
+        if narrow and bh * s_full + 2*FIG_PAD + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
             trial = copy.deepcopy(self.page)
             n_notes = len(self.notes)
-            h = self._draw(trial, fig, MARGIN, half_r, top, s_full)
+            h = self._draw(trial, fig, MARGIN, half_r, top, s_full, num_above=True)
             if h is not None and len(self.notes) == n_notes and self._clear(trial):
                 self.pages[-1] = self.page = trial
                 self.y = top + h
@@ -321,16 +326,19 @@ class Layout:
         c = q["min_clearance_mm"]
         return q["dots_within_margins"] and (c is None or c >= 3.0)
 
-    def _draw(self, p, fig, x0, x1, top, s):
+    def _draw(self, p, fig, x0, x1, top, s, num_above=False):
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
         has_num = bool(fig.get("number"))
         pad = FIG_PAD
-        x_left = x0 + (34 if has_num else 6)
+        x_left = x0 + (6 if num_above else self._num_w(fig))
         avail_w = x1 - 6 - x_left
         fig_h = bh * s
         if has_num:
             p.place_text(self.cells([{"text": fig["number"]}]), x0, top)
+        if num_above and has_num:
+            top += LINE_PITCH                    # number on its own line, figure below it
+            fig_h += LINE_PITCH
         ox = x_left + (avail_w - bw*s) / 2
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
