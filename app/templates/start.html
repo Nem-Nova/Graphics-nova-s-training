@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% set err = dict(errors) %}
+{% block title %}Start your order | Tactile graphics{% endblock %}
+{% block seo %}<meta name="robots" content="index, follow"><meta name="description" content="Upload a worksheet, diagram or photo and get a free tactile graphics proof from Nova's Training.">
+<link rel="canonical" href="{{ config.PUBLIC_URL }}/start">{% endblock %}
+{% block main %}
+<section class="band start-band" aria-labelledby="order-title" id="order">
+  <div class="wrap narrow">
+    <h1 id="order-title">Start your order</h1>
+    <p>Your proof is free. You'll get a link by email so you can come back to it. <a href="/#pricing">Prices</a> · <a href="/#how">How it works</a></p>
+    {% include "_order_form.html" %}
+  </div>
+</section>
+{% endblock %}

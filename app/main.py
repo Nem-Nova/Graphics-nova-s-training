@@ -32,6 +32,27 @@ tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config,
 from datetime import datetime
 from zoneinfo import ZoneInfo
 tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exception_handlers import http_exception_handler
+
+
+@app.exception_handler(StarletteHTTPException)
+async def friendly_errors(request: Request, exc: StarletteHTTPException):
+    """People get a real page; scripts (status checks, the email relay) keep getting JSON."""
+    wants_html = "text/html" in request.headers.get("accept", "")
+    if not wants_html or exc.status_code < 400 or request.url.path.startswith(("/relay/", "/healthz")) \
+            or request.url.path.endswith(".json"):
+        return await http_exception_handler(request, exc)
+    heading = {404: "Page not found", 402: "Not paid yet", 410: "Files deleted", 429: "Please slow down",
+               401: "Please log in", 403: "Not allowed"}.get(exc.status_code, "Something went wrong")
+    message = exc.detail if isinstance(exc.detail, str) and exc.detail not in ("Not Found",) else \
+        "We couldn't find that page. Check the link, or use one of the links below."
+    r = page(request, "error.html", status=exc.status_code, heading=heading, message=message)
+    for k, v in (exc.headers or {}).items():
+        r.headers[k] = v
+    return r
+
+
 basic_auth = HTTPBasic(auto_error=False)
 security.quiet_logs()
 
@@ -280,6 +301,19 @@ def home(request: Request):
     return index_page(request)
 
 
+def start_page(request, status=200, **ctx):
+    """The order form on its own page: what the "Start an order" buttons open, and where form errors are shown."""
+    ctx.setdefault("errors", []); ctx.setdefault("form", {})
+    if request.query_params.get("for") == "drawing" and not ctx["form"].get("purpose"):
+        ctx["form"] = {**ctx["form"], "purpose": "A drawing by my child"}
+    return page(request, "start.html", status=status, **ctx)
+
+
+@app.get("/start", response_class=HTMLResponse)
+def start(request: Request):
+    return start_page(request)
+
+
 @app.get("/drawings")
 def drawings():
     return RedirectResponse("/#drawings", status_code=301)
@@ -426,7 +460,7 @@ def robots():
 
 @app.get("/sitemap.xml")
 def sitemap():
-    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/packs", f"{config.PUBLIC_URL}/privacy", f"{config.PUBLIC_URL}/terms"]
+    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/start", f"{config.PUBLIC_URL}/packs", f"{config.PUBLIC_URL}/privacy", f"{config.PUBLIC_URL}/terms"]
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
             + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     return Response(body, media_type="application/xml")
@@ -583,7 +617,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
                        delivery: str = Form("digital"), test_key: str = Form("")):
     testing = test_key_ok(test_key)
     if not testing and security.record("order", client_ip(request), security.ORDERS_WINDOW) > security.ORDERS_MAX:
-        return index_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
+        return start_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
                           "last few minutes. Please wait 10 minutes and try again.")], form={})
     form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery}
     if delivery == "mail":
@@ -619,7 +653,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
             errors.append(("files", limit_msg))
             import shutil; shutil.rmtree(d, ignore_errors=True)
     if errors:
-        return index_page(request, status=400, errors=errors, form=form)
+        return start_page(request, status=400, errors=errors, form=form)
     token = secrets.token_urlsafe(18)
     now = time.time()
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)

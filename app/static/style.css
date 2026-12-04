@@ -173,3 +173,18 @@ body.landing .band p, body.landing .band li { font-family:"Open Sans", Poppins, 
 .admin-nav ul { list-style:none; padding:0; margin:0 0 .5rem; display:flex; flex-wrap:wrap; gap:.4rem 1.1rem; }
 .filters { margin-bottom:1rem; }
 blockquote { margin:.5rem 0; padding:.5rem 1rem; border-left:4px solid #dfe3ee; background:#f7f8fb; }
+/* "Start an order" in the header: after the main site's button on wide screens, beside Menu on phones */
+.header-order { padding:.8rem 1.2rem; font-size:.95rem; order:10; white-space:nowrap; }
+@media (max-width: 960px) {
+  .header-order { order:0; margin-left:auto; padding:.5rem .8rem; font-size:.9rem; }
+  .js .menu-toggle { margin-left:.5rem; }
+  .js #primary-nav, .header-cta { order:20; }
+}
+.header-order .long { text-transform:none; }
+@media (max-width: 960px) { .header-bar { gap:.6rem; } }
+@media (max-width: 480px) {
+  .header-order .long { display:none; }              /* reads "Start an order" (aria-label), shows "Order" */
+  .header-order { text-transform:capitalize; }
+  .logo img { width:140px; height:auto; }
+}
+.start-band { padding-top:1.5rem; }

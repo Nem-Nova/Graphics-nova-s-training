@@ -1,0 +1,77 @@
+    {% include "_errors.html" %}
+<form method="post" action="/order" enctype="multipart/form-data" novalidate class="panel" id="order-form">
+  <fieldset class="field" id="delivery">
+    <legend>How do you want your tactile graphics?</legend>
+    <div class="choice big"><input type="radio" id="delivery-digital" name="delivery" value="digital"{{ ' checked' if (form.delivery or 'digital') == 'digital' }} aria-describedby="delivery-digital-hint">
+      <label for="delivery-digital">Digital download <span class="tag">Available now</span></label></div>
+    <p class="hint indent" id="delivery-digital-hint">A print-ready PDF you print on swell paper or a graphics embosser.</p>
+    <div class="choice big"><input type="radio" id="delivery-mail" name="delivery" value="mail"{{ ' checked' if form.delivery == 'mail' }} aria-describedby="delivery-mail-hint">
+      <label for="delivery-mail">Mail me printed tactile copies <span class="tag soon">Coming soon</span></label></div>
+    <p class="hint indent" id="delivery-mail-hint">We print the tactile graphics and mail them to you. No equipment needed.</p>
+  </fieldset>
+
+  <div id="order-details">
+  <div class="field{{ ' has-error' if 'files' in err }}">
+    <label for="files">Pictures or PDF to convert</label>
+    <p class="hint" id="files-hint">On a phone you can take a photo, pick from your photos, or choose a file. JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page. Please cover students' or children's names first; we only need the picture.</p>
+    {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
+    <input type="file" id="files" name="files" multiple accept="image/*,application/pdf,.pdf,.heic,.heif"
+      aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
+  </div>
+
+  <div class="field">
+    <label for="purpose">What does the reader need to learn from it? (optional)</label>
+    <p class="hint" id="purpose-hint">This helps us decide what to keep and what to leave out, especially for busy pictures. For example: "the parts of a plant cell" or "find the missing angle". Up to 1,500 characters.</p>
+    <textarea id="purpose" name="purpose" rows="3" maxlength="1500" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
+  </div>
+
+  <div class="field{{ ' has-error' if 'code' in err }}">
+    <label for="code">Braille code for words</label>
+    <p class="hint" id="code-hint">English UEB is the usual choice. Pick another language when the page is written in it.</p>
+    {% if 'code' in err %}<p class="error">{{ err['code'] }}</p>{% endif %}
+    <select id="code" name="code" aria-describedby="code-hint">
+      <optgroup label="English">
+      {% for k in ENGLISH_CODES %}<option value="{{ k }}"{{ ' selected' if (form.code or 'ueb2') == k }}>{{ TEXT_NAMES[k] }}</option>
+      {% endfor %}</optgroup>
+      <optgroup label="Other languages">
+      {% for k, v in TEXT_NAMES.items() if k not in ENGLISH_CODES %}<option value="{{ k }}"{{ ' selected' if form.code == k }}>{{ v }}</option>
+      {% endfor %}</optgroup>
+    </select>
+  </div>
+
+  <fieldset class="field{{ ' has-error' if 'math_code' in err }}" id="math_code" aria-describedby="math-hint">
+    <legend>Braille code for math</legend>
+    <p class="hint" id="math-hint">Used for numbers, equations and measurements in labels and problems.</p>
+    {% for k, v in MATH_NAMES.items() %}
+    <div class="choice"><input type="radio" id="math-{{ k }}" name="math_code" value="{{ k }}"{{ ' checked' if (form.math_code or 'ueb') == k }}>
+      <label for="math-{{ k }}">{{ v }}</label></div>
+    {% endfor %}
+  </fieldset>
+
+  <div class="field{{ ' has-error' if 'email' in err }}">
+    <label for="email">Email address</label>
+    <p class="hint" id="email-hint">We send your proof and download link here.</p>
+    {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
+    <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}"
+      aria-describedby="email-hint{{ ' email-error' if 'email' in err }}"{{ ' aria-invalid="true"'|safe if 'email' in err }}>
+  </div>
+  <div class="field">
+    <label for="name">Your name (optional)</label>
+    <input type="text" id="name" name="name" autocomplete="name" value="{{ form.name or '' }}">
+  </div>
+
+  <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
+    {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
+    <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
+      <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability, and I agree to the <a href="/terms">terms</a>.</label></div>
+    <p class="hint">See how we handle and delete your uploads in our <a href="/privacy">privacy policy</a>.</p>
+  </div>
+
+  <button type="submit" class="btn btn-blue btn-lg">Get my free proof</button>
+  </div>
+</form>
+
+<div id="mail-panel" class="panel soon-panel" hidden>
+  {% include "_mail_interest.html" %}
+</div>
+<p id="delivery-live" class="vh" aria-live="polite"></p>

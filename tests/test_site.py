@@ -378,8 +378,8 @@ def test_one_bad_page_does_not_fail_order(site, monkeypatch):
 def test_drawings_page_and_prefill(site):
     client, *_ = site
     html = client.get("/").text
-    assert 'id="drawings"' in html and "Feel your child" in html and 'href="/?for=drawing#order"' in html
-    assert "A drawing by my child" in client.get("/?for=drawing").text
+    assert 'id="drawings"' in html and "Feel your child" in html and 'href="/start?for=drawing"' in html
+    assert "A drawing by my child" in client.get("/start?for=drawing").text
     assert client.get("/drawings", follow_redirects=False).headers["location"] == "/#drawings"
 
 
@@ -1064,3 +1064,21 @@ def test_reminder_emails(site):
     db.run("UPDATE packs SET pages_left=1 WHERE code=?", code)
     assert reminders.run_once(force_daytime=True)["pack"] == 1
     assert "Turn off these reminders" in client.get(f"/packs/reminders?code={code}").text
+
+
+
+def test_start_page_and_friendly_errors(site):
+    client, *_ = site
+    home = client.get("/").text
+    assert home.count('href="/start"') >= 3 and 'class="btn btn-blue header-order" href="/start"' in home
+    start = client.get("/start").text
+    assert '<h1 id="order-title">Start your order</h1>' in start and 'id="order-form"' in start
+    assert 'maxlength="1500"' in start
+    # a form error comes back on the short start page, not the long sales page
+    r = client.post("/order", data={"email": "nope"}, headers={"origin": "https://graphics.test"})
+    assert r.status_code == 400 and '<h1 id="order-title">Start your order</h1>' in r.text and "How it works</h2>" not in r.text
+    # people get a page, scripts keep JSON
+    page = client.get("/o/abcdef123456?t=x", headers={"accept": "text/html"})
+    assert page.status_code == 404 and "<h1>Page not found</h1>" in page.text and "Start a new order" in page.text
+    assert client.get("/nope", headers={"accept": "text/html"}).status_code == 404
+    assert client.get("/o/abcdef123456/status.json?t=x").json()["detail"]

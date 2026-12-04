@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }}{% endblock %}
+{% block main %}
+<section class="band start-band">
+  <div class="wrap narrow">
+    <h1>{{ heading }}</h1>
+    <p>{{ message }}</p>
+    <ul>
+      <li><a href="/start">Start a new order</a></li>
+      <li><a href="/">Tactile graphics home</a></li>
+      <li>Lost your order link? It's in the email we sent when you ordered. Or email <a href="mailto:info@novastraining.com">info@novastraining.com</a> and we'll find it.</li>
+    </ul>
+  </div>
+</section>
+{% endblock %}
