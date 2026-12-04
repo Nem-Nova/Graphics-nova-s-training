@@ -3,8 +3,11 @@ image, snap them to cells and back-translate with liblouis."""
 import subprocess, sys, numpy as np, cv2, louis
 from tactile import DOT_PITCH, CELL_PITCH, BRL_ASCII, DOT_DIAM
 DPI = 300; PX = DPI/25.4
-subprocess.run(["pdftoppm", "-r", str(DPI), "-gray", "-png", "-singlefile", sys.argv[1], "/tmp/v"], check=True)
-g = cv2.imread("/tmp/v.png", 0); b = (g < 128).astype(np.uint8)
+import os, tempfile
+_tmp = tempfile.mkdtemp(prefix="verify-")            # private folder, never a shared fixed name in /tmp
+subprocess.run(["pdftoppm", "-r", str(DPI), "-gray", "-png", "-singlefile", sys.argv[1], os.path.join(_tmp, "v")],
+               check=True)
+g = cv2.imread(os.path.join(_tmp, "v.png"), 0); b = (g < 128).astype(np.uint8)
 n, lab, st, cen = cv2.connectedComponentsWithStats(b)
 want = np.pi*(DOT_DIAM/2*PX)**2
 dots = [tuple(cen[i]/PX) for i in range(1, n) if 0.6*want < st[i, 4] < 1.5*want
