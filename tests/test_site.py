@@ -486,3 +486,19 @@ def test_ai_retries_overloaded_then_succeeds(tmp_path, monkeypatch):
     c = httpx.Client(transport=httpx.MockTransport(handler))
     sc = ai.read_page(out, api_key="k", client=c)
     assert calls["n"] == 3 and sc["items"][0]["type"] == "text" and sc["_usage"]["input_tokens"] == 10
+
+
+def test_transparent_png_and_rotated_photo_become_upright_on_white():
+    from app.main import normalise_picture
+    from PIL import Image
+    import io as _io
+    im = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+    for x in range(20, 180):
+        im.putpixel((x, 50), (0, 0, 0, 255))              # one black line on transparent
+    b = _io.BytesIO(); im.save(b, "PNG")
+    out = normalise_picture(b.getvalue())
+    assert out.mode == "RGB" and out.getpixel((5, 5)) == (255, 255, 255) and out.getpixel((100, 50)) == (0, 0, 0)
+    ph = Image.new("RGB", (300, 100), "white")
+    exif = ph.getexif(); exif[0x0112] = 6                   # "rotate 90" flag, as phones write it
+    b = _io.BytesIO(); ph.save(b, "JPEG", exif=exif)
+    assert normalise_picture(b.getvalue()).size == (100, 300)

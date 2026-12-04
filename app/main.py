@@ -291,22 +291,39 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
             continue
         if ext in (".heic", ".heif"):
             try:
-                from PIL import Image
                 import pillow_heif
                 pillow_heif.register_heif_opener()
-                Image.open(io.BytesIO(data)).convert("RGB").save(os.path.join(d, f"src-{n+1:02d}.png"))
-                n += 1
-                continue
             except Exception:
-                raise ValueError(f"{f.filename}: this iPhone photo format couldn't be read. Please send it as JPG.")
-        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            raise ValueError(f"{f.filename}: this file couldn't be read as a picture.")
+                pass
         n += 1
         if n > config.MAX_SOURCE_PAGES:
             raise ValueError(f"Please upload at most {config.MAX_SOURCE_PAGES} pages per order.")
-        cv2.imwrite(os.path.join(d, f"src-{n:02d}.png"), img)
+        try:
+            img = normalise_picture(data)
+        except Exception:
+            if ext in (".heic", ".heif"):
+                raise ValueError(f"{f.filename}: this iPhone photo format couldn't be read. Please send it as JPG.")
+            raise ValueError(f"{f.filename}: this file couldn't be read as a picture.")
+        img.save(os.path.join(d, f"src-{n:02d}.png"))
     return n
+
+
+def normalise_picture(data: bytes):
+    """Any uploaded picture -> upright RGB on white. Phones store rotation in EXIF; web diagrams are often
+    transparent PNGs, whose see-through background must become white, not black."""
+    from PIL import Image, ImageOps
+    Image.MAX_IMAGE_PIXELS = 120_000_000
+    im = Image.open(io.BytesIO(data))
+    im.seek(0)                                   # first frame of an animated GIF
+    im = ImageOps.exif_transpose(im)
+    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        im = Image.alpha_composite(bg, im)
+    im = im.convert("RGB")
+    if max(im.size) > 5000:                      # huge scans/photos: plenty of detail at 5000 px
+        im.thumbnail((5000, 5000))
+    return im
 
 
 @app.post("/order")
