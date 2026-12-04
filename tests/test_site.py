@@ -623,3 +623,10 @@ def test_scripts_ueb_cannot_show_are_left_out_with_a_note():
     r = build_pdf(sc, os.path.join(tempfile.mkdtemp(), "t.pdf"))
     assert any("Cyrillic" in n for n in r["notes"])
     assert not any("could not be placed" in n for n in r["notes"])
+
+
+def test_emails_have_html_with_logo_and_escaped_text():
+    from app import emails
+    h = emails.to_html("Hi", "Link: https://x.org/o/1?t=a&b=2\n<b>typed by a customer</b>")
+    assert emails.LOGO_URL in h and 'alt="Nova\'s Training"' in h
+    assert "&lt;b&gt;typed by a customer&lt;/b&gt;" in h and '<a href="https://x.org/o/1?t=a&amp;b=2"' in h

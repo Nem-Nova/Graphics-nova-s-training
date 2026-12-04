@@ -228,6 +228,8 @@ def _relay_auth(request: Request):
 def relay_outbox(request: Request):
     _relay_auth(request)
     rows = db.all_("SELECT id, to_addr AS \"to\", subject, body, reply_to FROM outbox WHERE sent IS NULL ORDER BY id LIMIT 20")
+    for r in rows:                      # HTML copy with the logo; the plain text stays as the fallback
+        r["html"] = emails.to_html(r["subject"] or "", r["body"] or "")
     return {"messages": rows}
 
 

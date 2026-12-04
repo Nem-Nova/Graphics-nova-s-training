@@ -71,7 +71,26 @@ add_action( 'nova_relay_poll', function () {
 		}
 		$subject = mb_substr( sanitize_text_field( (string) ( $m['subject'] ?? '' ) ), 0, 200 );
 		$body    = mb_substr( wp_strip_all_tags( (string) ( $m['body'] ?? '' ) ), 0, 8000 );
-		if ( wp_mail( $to, $subject ? $subject : "Message from Nova's Training", $body, $headers ) ) {
+		$html    = (string) ( $m['html'] ?? '' );
+		$alt     = null;
+		if ( '' !== $html ) {
+			// HTML version with the logo; the plain text goes along as the alternative part.
+			$headers[0] = 'Content-Type: text/html; charset=UTF-8';
+			$plain      = $body;
+			$alt        = function ( $phpmailer ) use ( $plain ) { $phpmailer->AltBody = $plain; };
+			add_action( 'phpmailer_init', $alt );
+			$body = mb_substr( wp_kses( $html, array(
+				'html' => array( 'lang' => true ), 'head' => array(), 'meta' => array( 'charset' => true ),
+				'title' => array(), 'body' => array( 'style' => true ), 'div' => array( 'style' => true ),
+				'p' => array( 'style' => true ), 'br' => array(), 'a' => array( 'href' => true, 'style' => true ),
+				'img' => array( 'src' => true, 'alt' => true, 'width' => true, 'style' => true ),
+			) ), 0, 40000 );
+		}
+		$ok = wp_mail( $to, $subject ? $subject : "Message from Nova's Training", $body, $headers );
+		if ( $alt ) {
+			remove_action( 'phpmailer_init', $alt );
+		}
+		if ( $ok ) {
 			$done[] = (int) $m['id'];
 		}
 	}

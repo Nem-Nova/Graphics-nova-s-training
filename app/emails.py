@@ -96,3 +96,29 @@ def owner_partial(o, skipped):
             f"{o.get('source_pages') or 0} pages. These were left out:\n{_skipped_text(skipped)}\n\n"
             "The customer has been asked whether to go ahead with the rest or cancel; payment is blocked until "
             f"they decide.\n\nAdmin page for this order:\n{admin}\n")
+
+
+LOGO_URL = "https://novastraining.com/wp-content/uploads/2025/10/novatr.png"
+
+
+def to_html(subject: str, body: str) -> str:
+    """The plain-text email as simple, accessible HTML with the Nova's Training logo on top.
+    Everything from the text is escaped (customer messages can contain anything); web addresses become links."""
+    import html, re
+    def para(block):
+        out = []
+        for line in block.split("\n"):
+            esc = html.escape(line)
+            esc = re.sub(r"(https?://[^\s<>&]+(?:&amp;[^\s<>&]+)*)",
+                         lambda m: f'<a href="{m.group(1)}" style="color:#1a3a9c">{m.group(1)}</a>', esc)
+            out.append(esc)
+        return '<p style="margin:0 0 14px">' + "<br>\n".join(out) + "</p>"
+    paras = "\n".join(para(b.strip("\n")) for b in re.split(r"\n\s*\n", body.strip()) if b.strip())
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>{html.escape(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f4f6fb">
+<div style="max-width:600px;margin:0 auto;padding:24px 20px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#1b1b1b">
+<p style="margin:0 0 20px"><a href="https://novastraining.com/"><img src="{LOGO_URL}" alt="Nova's Training" width="200" style="display:block;width:200px;max-width:60%;height:auto;border:0"></a></p>
+{paras}
+<p style="margin:24px 0 0;padding-top:14px;border-top:1px solid #dfe3ee;font-size:13px;color:#555">Nova's Training · Assistive Technology Tutoring · <a href="https://novastraining.com/" style="color:#1a3a9c">novastraining.com</a></p>
+</div></body></html>"""
