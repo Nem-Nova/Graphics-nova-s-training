@@ -34,7 +34,7 @@
 {% for para in (o.description or '').split('\n\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
 {% if notes %}<h3>Please note</h3><ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
 <h3>Page previews</h3>
-<p>These show where the raised lines and braille will be.</p>
+<p>These show where the raised lines and braille will be. Previews are marked "PROOF" with our logo; your paid download has no marks.</p>
 <ul class="previews">
 {% for p in previews %}<li><img src="/o/{{ o.id }}/preview/{{ p }}?t={{ t }}" alt="Preview of tactile page {{ loop.index }} of {{ previews|length }}" width="306" height="396"></li>{% endfor %}
 </ul>

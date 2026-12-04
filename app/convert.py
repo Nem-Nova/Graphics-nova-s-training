@@ -572,4 +572,42 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
 def previews(pdf_path, out_dir, dpi=60):
     os.makedirs(out_dir, exist_ok=True)
     subprocess.run(["pdftoppm", "-r", str(dpi), "-png", pdf_path, os.path.join(out_dir, "page")], check=True)
-    return sorted(f for f in os.listdir(out_dir) if f.startswith("page") and f.endswith(".png"))
+    names = sorted(f for f in os.listdir(out_dir) if f.startswith("page") and f.endswith(".png"))
+    for n in names:
+        try:
+            watermark(os.path.join(out_dir, n))
+        except Exception:
+            pass                                  # a preview without a watermark is better than no preview
+    return names
+
+
+LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "logo.png")
+
+
+def watermark(png_path, opacity=0.16):
+    """Proof previews only: the Nova's Training logo and PROOF tiled diagonally across the page, faint enough
+    to check the layout through, so a preview can't stand in for the paid file. Downloads stay clean."""
+    from PIL import Image, ImageDraw, ImageFont
+    page = Image.open(png_path).convert("RGBA")
+    W, H = page.size
+    logo = Image.open(LOGO).convert("RGBA")
+    lw = int(W * 0.42)
+    logo = logo.resize((lw, max(1, int(logo.height * lw / logo.width))), Image.LANCZOS)
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", max(10, int(W * 0.06)))
+    except OSError:
+        font = ImageFont.load_default()
+    tw = int(draw_w := ImageDraw.Draw(page).textlength("PROOF", font=font))
+    tile = Image.new("RGBA", (max(lw, tw) + 20, logo.height + int(W * 0.08) + 10), (0, 0, 0, 0))
+    tile.alpha_composite(logo, ((tile.width - lw) // 2, 0))
+    ImageDraw.Draw(tile).text(((tile.width - tw) // 2, logo.height + 4), "PROOF", font=font, fill=(20, 30, 110, 255))
+    tile = tile.rotate(30, expand=True, resample=Image.BICUBIC)
+    a = tile.getchannel("A").point(lambda v: int(v * opacity))
+    tile.putalpha(a)
+    layer = Image.new("RGBA", page.size, (0, 0, 0, 0))
+    sx, sy = int(tile.width * 0.95), int(tile.height * 0.85)
+    for row, y in enumerate(range(-tile.height // 2, H, sy)):
+        for x in range(-tile.width // 2 + (sx // 2 if row % 2 else 0), W, sx):
+            layer.alpha_composite(tile, (max(x, 0), max(y, 0)), (max(-x, 0), max(-y, 0)))
+    page.alpha_composite(layer)
+    page.convert("RGB").save(png_path, optimize=True)
