@@ -611,3 +611,15 @@ def test_damaged_ai_plans_never_crash():
     assert fig["shapes"][0]["points"] == [[0.0, 0.0], [10.0, 20.0]] and "texture" not in fig["shapes"][2]
     assert [l["segments"][0]["text"] for l in fig["labels"]] == ["1.5"]
     build_pdf(sc, os.path.join(tempfile.mkdtemp(), "t.pdf"))
+
+
+def test_scripts_ueb_cannot_show_are_left_out_with_a_note():
+    from app.convert import build_pdf
+    import tempfile
+    sc = {"title": "Timeline", "items": [{"type": "text", "segments": [{"text": "1648 — Конституція", "mathml": ""}]},
+          {"type": "figure", "number": None, "kind": "diagram", "right_angles": [],
+           "shapes": [{"kind": "line", "points": [[10, 10], [500, 10]]}],
+           "labels": [{"segments": [{"text": "Орлик", "mathml": ""}], "anchor": [250, 10]}]}]}
+    r = build_pdf(sc, os.path.join(tempfile.mkdtemp(), "t.pdf"))
+    assert any("Cyrillic" in n for n in r["notes"])
+    assert not any("could not be placed" in n for n in r["notes"])

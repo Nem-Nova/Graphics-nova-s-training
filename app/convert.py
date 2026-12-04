@@ -17,7 +17,7 @@ Scene format (coordinates are pixels in the image the AI was shown):
 """
 from __future__ import annotations
 import copy
-import math, subprocess, os
+import math, re, subprocess, os
 import numpy as np, cv2
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
@@ -196,6 +196,41 @@ def target_long_side(fig):
     return float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
 
 
+def _script(ch):
+    """Writing system of a letter: None for Latin/Greek (which UEB covers) and anything not a letter."""
+    import unicodedata
+    if not unicodedata.category(ch).startswith("L"):
+        return None
+    name = unicodedata.name(ch, "")
+    if name.startswith(("LATIN", "GREEK")) or not name:
+        return None
+    first = name.split()[0]
+    return {"CJK": "Chinese characters", "HIRAGANA": "Japanese", "KATAKANA": "Japanese",
+            "HANGUL": "Korean"}.get(first, first.title())
+
+
+def unsupported_scripts(text):
+    return {sc for sc in map(_script, text) if sc}
+
+
+def supported_text(text):
+    """text without letters from writing systems UEB can't show (they'd come out as long escape codes)."""
+    if text.isascii():
+        return text
+    out = "".join(ch for ch in text if not _script(ch))
+    return re.sub(r"\s{2,}", " ", out).strip() if out != text else text
+
+
+def foreign_text_share(scene):
+    """(share of the page's letters UEB can't show, names of those writing systems)."""
+    texts = [sg.get("text") or "" for it in scene.get("items", []) for sg in it.get("segments") or []]
+    texts += [sg.get("text") or "" for it in scene.get("items", []) for lb in it.get("labels") or []
+              for sg in lb.get("segments") or []]
+    letters = [ch for t in texts for ch in t if ch.isalpha()]
+    foreign = [sc for sc in map(_script, letters) if sc]
+    return (len(foreign) / len(letters) if letters else 0.0), sorted(set(foreign))
+
+
 class Layout:
     def __init__(self, title, code, math_code):
         self.code, self.math = code, math_code
@@ -206,7 +241,18 @@ class Layout:
         self.new_page()
 
     def cells(self, segments):
-        return rich_cells(segments, self.code, self.math)
+        segs = []
+        for sg in segments:
+            t = sg.get("text") or ""
+            kept = supported_text(t)
+            if kept != t:
+                for name in sorted(unsupported_scripts(t)):
+                    msg = (f"Some text is in {name}, which English braille (UEB) can't show, so it was left out. "
+                           "Email info@novastraining.com if you need braille in that language.")
+                    if msg not in self.notes:
+                        self.notes.append(msg)
+            segs.append(dict(sg, text=kept))
+        return rich_cells(segs, self.code, self.math)
 
     def new_page(self):
         p = Page(None, tr=self.tr)
@@ -222,6 +268,8 @@ class Layout:
 
     def add_text(self, segments):
         cells = self.cells(segments)
+        if not cells:
+            return
         lines_needed = max(1, math.ceil(len(cells) / 30))
         if getattr(self.page, "closed", False):
             self.new_page()
@@ -413,7 +461,9 @@ class Layout:
         p.bounds = (x0, top, x1, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
         for lb in fig.get("labels", []):
             try:
-                p.label(self.cells(lb["segments"]), *T(lb["anchor"]))
+                cells = self.cells(lb["segments"])
+                if cells:
+                    p.label(cells, *T(lb["anchor"]))
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
         p.bounds = None

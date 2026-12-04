@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, logging, os, queue, shutil, subprocess, threading, traceback
 from app import config, db, emails, formats, mailer
 from app.ai import prepare_image, read_page
-from app.convert import refine_scene, build_pdf, previews
+from app.convert import refine_scene, build_pdf, previews, foreign_text_share
 from app.pricing import order_price_cents
 
 log = logging.getLogger("jobs")
@@ -103,6 +103,15 @@ def process(oid: str):
         if scene["status"] == "not_workable" or not scene["items"]:
             notes.append(f"Page {i}: {scene.get('status_reason') or 'could not be made tactile.'}")
             skipped.append({"page": i, "reason": scene.get("status_reason") or "It couldn't be made into a clear tactile graphic."})
+            continue
+        share, scripts = foreign_text_share(scene)
+        if share > 0.5:                    # mostly in a language English braille can't write: don't charge
+            why = (f"Its text is in {' and '.join(scripts)}, which English braille (UEB) can't show. "
+                   "Email info@novastraining.com if you need braille in that language.")
+            scene["status"], scene["status_reason"] = "not_workable", why
+            json.dump(scene, open(scene_path, "w"))
+            notes.append(f"Page {i}: {why}")
+            skipped.append({"page": i, "reason": why})
             continue
         workable += 1
         try:
