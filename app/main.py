@@ -240,27 +240,15 @@ async def relay_ack(request: Request):
     return {"acked": len(ids)}
 
 
-_VERSION = None
-
-
 @app.get("/healthz")
 def healthz():
     """Public, harmless status: running version and whether info@ email is connected."""
-    global _VERSION
-    if _VERSION is None:
-        try:
-            _VERSION = open(os.path.join(os.path.dirname(HERE), "VERSION")).read().strip() or None
-        except OSError:
-            pass
-    if _VERSION is None:
-        try:
-            import subprocess
-            _VERSION = subprocess.run(["git", "-C", os.path.dirname(HERE), "rev-parse", "--short", "HEAD"],
-                                      capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
-        except Exception:
-            _VERSION = "unknown"
+    try:                                     # written by deploy/update.sh at each update
+        version = open(os.path.join(os.path.dirname(HERE), "VERSION")).read().strip() or "unknown"
+    except OSError:
+        version = "unknown"
     st = mailer.relay_status()
-    return {"ok": True, "version": _VERSION, "email_relay": bool(st.get("paired")),
+    return {"ok": True, "version": version, "email_relay": bool(st.get("paired")),
             "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0)}
 
 

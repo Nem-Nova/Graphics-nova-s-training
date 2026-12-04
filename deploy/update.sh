@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Pull the latest code; only go live if tests pass and the site answers, otherwise roll back.
 # Run by hand (sudo bash deploy/update.sh) or every 5 minutes by nova-graphics-update.timer.
+# Everything is inside main(), so bash reads the whole file before running it: git replaces this very
+# file during an update, and bash would otherwise carry on reading the new version mid-run.
+main() {
 set -uo pipefail
 cd /opt/nova-graphics
 LOG=/var/log/nova-graphics-update.log
@@ -10,7 +13,7 @@ G() { runuser -u "$OWNER" -- git "$@"; }
 OLD=$(G rev-parse HEAD)
 G fetch -q origin main || { echo "$(date -Is) fetch failed"; exit 0; }
 NEW=$(G rev-parse origin/main)
-[ "$OLD" = "$NEW" ] && exit 0
+[ "$OLD" = "$NEW" ] && { [ -s VERSION ] || G rev-parse --short HEAD > VERSION; exit 0; }
 # Don't restart in the middle of a conversion (it would be redone and its AI reading paid for twice).
 # Wait for a quiet moment, but never more than 30 minutes.
 DATA_DIR=$(grep -s '^DATA_DIR=' /etc/nova-graphics.env | cut -d= -f2-); DATA_DIR=${DATA_DIR:-/var/lib/nova-graphics}
@@ -46,3 +49,5 @@ if [ -n "$WANT" ] && [ -f "$CONF" ] && ! grep -q "$WANT" "$CONF"; then
   if nginx -t 2>/dev/null; then systemctl reload nginx; echo "$(date -Is) nginx upload limit now $WANT"
   else cp /tmp/nginx-graphics.bak "$CONF"; echo "$(date -Is) nginx change failed, restored"; fi
 fi
+}
+main "$@"; exit $?
