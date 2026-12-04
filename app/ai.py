@@ -4,7 +4,7 @@ Calls the Claude Messages API with the image and forces a structured answer
 through a tool schema. Coordinates come back in pixels of the image we send.
 """
 from __future__ import annotations
-import base64, json, os, time
+import base64, math, json, os, time
 import httpx
 
 API_URL = "https://api.anthropic.com/v1/messages"
@@ -217,62 +217,142 @@ def _unstring(v, depth=0):
     return v
 
 
+SHAPE_KINDS = ("line", "polyline", "polygon", "arrow", "ellipse")
+TEXTURES = ("solid", "dots", "horizontal", "vertical", "diagonal", "diagonal_wide", "grid")
+
+
+def _num(v):
+    """A finite number, or None. Accepts numbers written as text ("12.5")."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str):
+        try:
+            v = float(v.strip())
+        except ValueError:
+            return None
+    if isinstance(v, (int, float)) and math.isfinite(v):
+        return float(v)
+    return None
+
+
+def _str(v, limit=2000):
+    if isinstance(v, bool) or v is None:
+        return ""
+    if isinstance(v, (int, float)):
+        return "" if isinstance(v, float) and not math.isfinite(v) else (str(int(v)) if v == int(v) else str(v))
+    if not isinstance(v, str):
+        return ""
+    v = "".join(ch for ch in v if ch in "\n\t" or (ord(ch) >= 32 and not 0x202a <= ord(ch) <= 0x202e
+                                                   and ch not in "\ufeff\u200b"))
+    return v.strip()[:limit]
+
+
+def _segments(v, limit=2000):
+    """Clean text segments: [{"text": str, "mathml": str}] with something in them, or []."""
+    if isinstance(v, str):
+        v = [{"text": v}]
+    if isinstance(v, dict):
+        v = [v]
+    out = []
+    for sg in v if isinstance(v, list) else []:
+        if isinstance(sg, str):
+            sg = {"text": sg}
+        if not isinstance(sg, dict):
+            continue
+        text, mathml = _str(sg.get("text"), limit), _str(sg.get("mathml"), 4000)
+        if not mathml.lstrip().startswith("<math"):
+            mathml = ""
+        if text or mathml:
+            out.append({"text": text, "mathml": mathml})
+    return out
+
+
 def validate_scene(scene: dict, w: int, h: int) -> dict:
-    """Drop malformed parts instead of failing the whole order."""
+    """Rebuild the AI's plan from checked values: wrong types, missing fields, NaN or far-off coordinates
+    and junk text are dropped part by part instead of failing the whole page."""
     scene = _unstring(scene) if isinstance(scene, (dict, str)) else {}
     if not isinstance(scene, dict):
         scene = {}
-    seg_ok = lambda segs: isinstance(segs, list) and all(isinstance(x, dict) for x in segs) and segs
-    inside = lambda p: isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) \
-        and -0.05*w <= p[0] <= 1.05*w and -0.05*h <= p[1] <= 1.05*h
+
+    def pt(p):
+        if not isinstance(p, (list, tuple)) or len(p) != 2:
+            return None
+        x, y = _num(p[0]), _num(p[1])
+        if x is None or y is None or not (-0.05*w <= x <= 1.05*w and -0.05*h <= y <= 1.05*h):
+            return None
+        return [x, y]
+
     items = []
-    for it in scene.get("items", []) if isinstance(scene.get("items"), list) else []:
+    raw_items = scene.get("items") if isinstance(scene.get("items"), list) else []
+    for it in raw_items[:400]:
         if not isinstance(it, dict):
             continue
-        if isinstance(it.get("segments"), str):
-            it["segments"] = [{"text": it["segments"]}]
-        if it.get("type") == "text" and seg_ok(it.get("segments")):
-            items.append({"type": "text", "segments": it["segments"]})
-        elif it.get("type") == "figure":
-            shapes = []
-            for sh in it.get("shapes", []) if isinstance(it.get("shapes"), list) else []:
-                if not isinstance(sh, dict):
-                    continue
-                # strict mode sends placeholders ([] / "") for fields that don't apply: drop them
-                if sh.get("kind") == "ellipse":
-                    sh.pop("points", None)
-                else:
-                    sh.pop("center", None); sh.pop("radius", None)
-                if sh.get("kind") == "ellipse":
-                    if inside(sh.get("center")) and isinstance(sh.get("radius"), list) and len(sh["radius"]) == 2:
-                        shapes.append(sh)
-                elif isinstance(sh.get("points"), list) and len([p for p in sh["points"] if inside(p)]) >= 2:
-                    sh["points"] = [p for p in sh["points"] if inside(p)]
-                    shapes.append(sh)
-            if not shapes:
+        if it.get("type") == "text":
+            segs = _segments(it.get("segments"))
+            if segs:
+                items.append({"type": "text", "segments": segs})
+            continue
+        if it.get("type") != "figure":
+            continue
+        shapes = []
+        for sh in (it.get("shapes") if isinstance(it.get("shapes"), list) else [])[:3000]:
+            if not isinstance(sh, dict) or sh.get("kind") not in SHAPE_KINDS:
                 continue
-            # textures: closed shapes only; at most 5 kinds per figure (3 for artwork), BANA 3.2.2 / 11.4.2
-            cap = 3 if it.get("kind") == "artwork" else 5
-            kinds = []
-            for sh in shapes:
-                t = sh.get("texture")
-                if t in (None, "", "none") or sh.get("kind") not in ("polygon", "ellipse"):
+            out = {"kind": sh["kind"], "weight": "detail" if sh.get("weight") == "detail" else "main",
+                   "dashed": sh.get("dashed") is True, "filled": sh.get("filled") is True}
+            if sh["kind"] == "ellipse":
+                c = pt(sh.get("center"))
+                r = sh.get("radius")
+                if isinstance(r, (int, float, str)) and not isinstance(r, bool):
+                    r = [r, r]
+                rx, ry = (_num(r[0]), _num(r[1])) if isinstance(r, (list, tuple)) and len(r) == 2 else (None, None)
+                if c is None or rx is None or ry is None:
+                    continue
+                rx, ry = abs(rx), abs(ry)
+                if rx < 0.5 or ry < 0.5 or rx > 1.1*max(w, h) or ry > 1.1*max(w, h):
+                    continue
+                out.update(center=c, radius=[rx, ry])
+            else:
+                pts = [q for q in (pt(p) for p in (sh.get("points") if isinstance(sh.get("points"), list) else [])[:5000])
+                       if q is not None]
+                if len(pts) < 2:
+                    continue
+                out["points"] = pts
+            tex = sh.get("texture")
+            if tex in TEXTURES and out["kind"] in ("polygon", "ellipse"):
+                out["texture"] = tex
+                meaning = _str(sh.get("texture_meaning"), 60)
+                if meaning:
+                    out["texture_meaning"] = meaning
+            shapes.append(out)
+        if not shapes:
+            continue
+        # textures: at most 5 kinds per figure (3 for artwork), BANA 3.2.2 / 11.4.2
+        kind = it.get("kind") if it.get("kind") in ("diagram", "artwork") else "diagram"
+        cap = 3 if kind == "artwork" else 5
+        kinds = []
+        for sh in shapes:
+            t = sh.get("texture")
+            if t and t not in kinds:
+                if len(kinds) >= cap:
                     sh.pop("texture", None); sh.pop("texture_meaning", None)
                     continue
-                if t not in kinds:
-                    if len(kinds) >= cap:
-                        sh.pop("texture", None); sh.pop("texture_meaning", None)
-                        continue
-                    kinds.append(t)
-            labels = []
-            for lb in it.get("labels", []) if isinstance(it.get("labels"), list) else []:
-                if isinstance(lb, dict) and isinstance(lb.get("segments"), str):
-                    lb["segments"] = [{"text": lb["segments"]}]
-                if isinstance(lb, dict) and inside(lb.get("anchor")) and seg_ok(lb.get("segments")):
-                    labels.append(lb)
-            ras = [r for r in (it.get("right_angles") or []) if isinstance(r, dict) and inside(r.get("corner"))]
-            items.append({"type": "figure", "number": it.get("number") or None, "shapes": shapes,
-                          "kind": it.get("kind") if it.get("kind") in ("diagram", "artwork") else "diagram",
-                          "labels": labels, "right_angles": ras})
-    return {"status": scene.get("status", "ok"), "status_reason": scene.get("status_reason", ""),
-            "title": str(scene.get("title", ""))[:120], "description": str(scene.get("description", "")), "items": items}
+                kinds.append(t)
+        labels = []
+        for lb in (it.get("labels") if isinstance(it.get("labels"), list) else [])[:300]:
+            if not isinstance(lb, dict):
+                continue
+            a, segs = pt(lb.get("anchor")), _segments(lb.get("segments"), 300)
+            if a is not None and segs:
+                labels.append({"segments": segs, "anchor": a})
+        ras = []
+        for r in (it.get("right_angles") if isinstance(it.get("right_angles"), list) else [])[:100]:
+            c = pt(r.get("corner")) if isinstance(r, dict) else None
+            if c is not None:
+                ras.append({"corner": c})
+        items.append({"type": "figure", "number": _str(it.get("number"), 80) or None, "shapes": shapes,
+                      "kind": kind, "labels": labels, "right_angles": ras})
+    status = scene.get("status") if scene.get("status") in ("ok", "simplified", "not_workable") else "ok"
+    return {"status": status, "status_reason": _str(scene.get("status_reason"), 1000),
+            "title": _str(scene.get("title"), 120), "description": _str(scene.get("description"), 4000),
+            "items": items}

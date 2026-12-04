@@ -331,7 +331,7 @@ def test_scene_with_stringified_parts():
              "garbage"]
     sc = validate_scene({"status": "ok", "title": "T", "description": "d", "items": _j.dumps(items)}, 200, 200)
     assert [i["type"] for i in sc["items"]] == ["text", "figure"]
-    assert sc["items"][1]["labels"][0]["segments"] == [{"text": "x"}]
+    assert sc["items"][1]["labels"][0]["segments"] == [{"text": "x", "mathml": ""}]
 
 
 def test_one_bad_page_does_not_fail_order(site, monkeypatch):
@@ -586,3 +586,28 @@ def test_free_limit_uses_real_address_not_spoofed_header():
         headers = {"x-forwarded-for": "1.2.3.4, 203.0.113.9"}
         client = None
     assert client_ip(R()) == "203.0.113.9"
+
+
+def test_damaged_ai_plans_never_crash():
+    """The model's reply can come back with wrong types, NaN or missing fields; each bad part is dropped."""
+    from app.ai import validate_scene
+    from app.convert import build_pdf
+    import tempfile
+    bad = {"status": 7, "title": ["x"], "description": None, "items": [
+        {"type": "text", "segments": 5}, {"type": "text", "segments": [{"text": None}, "plain words"]},
+        {"type": "figure", "number": 3, "kind": "?", "shapes": [
+            {"kind": "line", "points": [[0, 0], [float("nan"), 5], ["10", "20"], [1e12, 1]]},
+            {"kind": "ellipse", "center": [50, 50], "radius": 20},
+            {"kind": "ellipse", "center": [50, 50], "radius": [-30, "x"]},
+            {"kind": "polygon", "points": [[10, 10], [90, 10], [90, 90]], "texture": ["dots"]},
+            {"points": [[1, 1], [2, 2]]}, "junk", None],
+         "labels": [{"segments": [{"text": 1.5}], "anchor": [20, 20]}, {"segments": "A", "anchor": "x"},
+                    {"segments": [[]], "anchor": [5, 5]}],
+         "right_angles": [5, {"corner": [10, 10]}]}]}
+    sc = validate_scene(bad, 100, 100)
+    fig = sc["items"][-1]
+    assert sc["status"] == "ok" and [i["type"] for i in sc["items"]] == ["text", "figure"]
+    assert [s["kind"] for s in fig["shapes"]] == ["line", "ellipse", "polygon"] and fig["number"] == "3"
+    assert fig["shapes"][0]["points"] == [[0.0, 0.0], [10.0, 20.0]] and "texture" not in fig["shapes"][2]
+    assert [l["segments"][0]["text"] for l in fig["labels"]] == ["1.5"]
+    build_pdf(sc, os.path.join(tempfile.mkdtemp(), "t.pdf"))
