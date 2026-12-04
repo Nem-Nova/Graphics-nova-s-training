@@ -464,3 +464,25 @@ def test_phone_upload_without_extension_and_picker(site):
         r = client.post("/order", data={"email": "a@b.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
                         files=[("files", ("image", f, "image/jpeg"))], follow_redirects=False)
     assert r.status_code == 303
+
+
+def test_ai_retries_overloaded_then_succeeds(tmp_path, monkeypatch):
+    import httpx, json as _j
+    from app import ai
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    img = os.path.join(FIX, "pythag_scan.jpg")
+    out = str(tmp_path / "p.png"); ai.prepare_image(img, out)
+    plan = {"status": "ok", "status_reason": "", "title": "T", "description": "d", "items": [
+        {"type": "text", "segments": [{"text": "hi", "mathml": ""}], "number": "", "kind": "diagram",
+         "shapes": [], "right_angles": [], "labels": []}]}
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(529, json={"type": "error", "error": {"type": "overloaded_error"}})
+        return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+                                          "content": [{"type": "tool_use", "name": "submit_tactile_plan", "input": plan}]})
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    sc = ai.read_page(out, api_key="k", client=c)
+    assert calls["n"] == 3 and sc["items"][0]["type"] == "text" and sc["_usage"]["input_tokens"] == 10

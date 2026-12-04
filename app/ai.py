@@ -4,12 +4,13 @@ Calls the Claude Messages API with the image and forces a structured answer
 through a tool schema. Coordinates come back in pixels of the image we send.
 """
 from __future__ import annotations
-import base64, json, os
+import base64, json, os, time
 import httpx
 
 API_URL = "https://api.anthropic.com/v1/messages"
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
-MAX_SIDE = 1568   # long edge we send; coordinates are in this image's pixels
+MAX_SIDE = 1568
+RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}   # long edge we send; coordinates are in this image's pixels
 
 SEGMENTS = {
     "type": "array",
@@ -139,29 +140,50 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                  f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
     text += "\nCall submit_tactile_plan with the plan."
     body = {
-        "model": MODEL, "max_tokens": 16000, "system": SYSTEM,
+        "model": MODEL, "max_tokens": 32000, "system": SYSTEM,
         "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
             {"type": "text", "text": text}]}],
     }
     own = client is None
-    client = client or httpx.Client(timeout=300)
+    client = client or httpx.Client(timeout=600)
+    headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+
+    def post():
+        """POST with backoff on rate limits, overloads, server errors and dropped connections."""
+        waits = [5, 15, 45]
+        for i in range(len(waits) + 1):
+            try:
+                r = client.post(API_URL, json=body, headers=headers)
+            except httpx.TransportError as e:
+                if i == len(waits):
+                    raise RuntimeError(f"Claude API unreachable: {e}") from e
+                time.sleep(waits[i]); continue
+            if r.status_code in RETRY_STATUS and i < len(waits):
+                try:
+                    wait = min(120.0, float(r.headers.get("retry-after", "")))
+                except ValueError:
+                    wait = waits[i]
+                time.sleep(max(wait, 1.0)); continue
+            return r
+        return r
+
     try:
         used = {"input_tokens": 0, "output_tokens": 0}
         for attempt in range(2):
-            r = client.post(API_URL, json=body, headers={
-                "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            r = post()
             if r.status_code == 400 and body["tools"][0].get("strict"):
                 # strict schema rejected by the API: fall back to the plain tool rather than fail the order
                 body["tools"] = [SCENE_TOOL]
-                r = client.post(API_URL, json=body, headers={
-                    "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+                r = post()
             if r.status_code >= 400:
                 raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
             msg = r.json()
             for k in used:
                 used[k] += int((msg.get("usage") or {}).get(k) or 0)
+            if msg.get("stop_reason") == "max_tokens":
+                raise RuntimeError("Claude's plan was cut off (too long for one page). Try splitting the page.")
             for block in msg.get("content", []):
                 if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
                     scene = validate_scene(block["input"], w, h)
