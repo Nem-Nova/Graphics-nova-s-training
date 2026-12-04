@@ -32,7 +32,10 @@ from zoneinfo import ZoneInfo
 tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
 security = HTTPBasic()
 
-ALLOWED = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf"}
+ALLOWED = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf", ".gif"}
+MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic",
+            "image/heif": ".heif", "image/gif": ".gif", "image/bmp": ".bmp", "image/tiff": ".tif",
+            "application/pdf": ".pdf"}   # phones sometimes send camera/photo-library files without an extension
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 STATUS_TEXT = {
     "queued": "Your order is in line for conversion.",
@@ -268,7 +271,9 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
     for f in files:
         if not f.filename:
             continue
-        ext = os.path.splitext(f.filename.lower())[1]
+        ext = os.path.splitext((f.filename or "").lower())[1]
+        if ext not in ALLOWED:
+            ext = MIME_EXT.get((f.content_type or "").split(";")[0].strip().lower(), ext)
         if ext not in ALLOWED:
             raise ValueError(f"{f.filename}: please upload a picture (JPG, PNG, HEIC) or a PDF.")
         data = f.file.read()

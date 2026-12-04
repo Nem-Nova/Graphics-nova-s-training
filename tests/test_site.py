@@ -455,3 +455,12 @@ def test_admin_order_page_and_failure_email(site, monkeypatch):
     db.update_order(oid, status="failed", error="Traceback...\nRuntimeError: Claude API error 401: invalid x-api-key")
     subj, body = emails.owner_failed(db.one("SELECT * FROM orders WHERE id=?", oid))
     assert "401" in subj and "/admin/order/" + oid in body and "API key" in body and "teacher@school.org" in body
+
+
+def test_phone_upload_without_extension_and_picker(site):
+    client, jobs, calls, db = site
+    assert 'accept="image/*,application/pdf' in client.get("/").text   # phones offer camera + photos + files
+    with open(os.path.join(FIX, "pythag_scan.jpg"), "rb") as f:
+        r = client.post("/order", data={"email": "a@b.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+                        files=[("files", ("image", f, "image/jpeg"))], follow_redirects=False)
+    assert r.status_code == 303
