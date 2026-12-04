@@ -16,7 +16,10 @@ MAIL_FROM = os.environ.get("MAIL_FROM", "graphics@novastraining.com")
 INFO_EMAIL = os.environ.get("INFO_EMAIL", "info@novastraining.com")
 NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "Nem@novakovic.biz")
 # Orders placed with this exact email show conversion details and download free (for testing). Blank = off.
-TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()
+TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()   # only used to skip emails to the test inbox
+# Test orders (free downloads, AI plans shown, no free-proof limit) need the secret test key sent with the order;
+# only its SHA-256 is stored here. Set TEST_KEY_HASH= (empty) in /etc/nova-graphics.env to turn test mode off.
+TEST_KEY_HASH = os.environ.get("TEST_KEY_HASH", "c17497353482ff3f16bdb9538bf5a9554cb5b6eb29f94e54d95cbc25ddda8640").strip().lower()
 
 MAX_UPLOAD_MB = 150
 MAX_SOURCE_PAGES = 40

@@ -7,6 +7,13 @@ FIX = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_limits():
+    from app import security
+    security.limits.hits.clear()
+    yield
+
+
 @pytest.fixture()
 def site(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -61,8 +68,9 @@ def site(tmp_path, monkeypatch):
         yield client, jobs, calls, db
 
 
-def upload(client, files, purpose="find the missing side", code="ueb2", math="ueb", email="teacher@school.org", rights="yes"):
-    data = {"email": email, "purpose": purpose, "code": code, "math_code": math}
+def upload(client, files, purpose="find the missing side", code="ueb2", math="ueb", email="teacher@school.org", rights="yes",
+           test_key=""):
+    data = {"email": email, "purpose": purpose, "code": code, "math_code": math, "test_key": test_key}
     if rights:
         data["rights"] = rights
     return client.post("/order", data=data, files=[("files", (os.path.basename(f), open(f, "rb"))) for f in files],
@@ -215,7 +223,7 @@ def test_admin(site):
     client, jobs, calls, db = site
     assert client.get("/admin").status_code == 401
     assert client.get("/admin", auth=("nem", "wrong")).status_code == 401
-    r = client.post("/admin/pack", data={"email": "school@cms.k12.nc.us", "pages": 30, "note": "PO 1234"},
+    r = client.post("/admin/pack", headers={"origin": "https://graphics.test"}, data={"email": "school@cms.k12.nc.us", "pages": 30, "note": "PO 1234"},
                     auth=("nem", "testpass"), follow_redirects=False)
     code = r.headers["location"].split("pack_created:")[1]
     html = client.get("/admin", auth=("nem", "testpass")).text
@@ -232,20 +240,24 @@ def test_braille_codes_change_output(site):
     assert a != b
 
 
-def test_test_mode_only_for_configured_email(site):
+def test_test_mode_needs_the_secret_key_not_an_email(site):
     client, jobs, calls, db = site
     from app import config
+    import hashlib
+    config.TEST_KEY_HASH = hashlib.sha256(b"s3cret-test-key").hexdigest()
     config.TEST_EMAIL = "probe@example.org"
-    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="Probe@Example.org"))
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], test_key="s3cret-test-key"))
     jobs.process(oid)
     page = client.get(f"/o/{oid}?t={t}").text
     assert "Test details" in page and client.get(f"/o/{oid}/download?t={t}").status_code == 200
     assert client.get(f"/o/{oid}/scene/1.json?t={t}").json()["title"]
-    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
-    jobs.process(oid2)
-    assert "Test details" not in client.get(f"/o/{oid2}?t={t2}").text
-    assert client.get(f"/o/{oid2}/download?t={t2}").status_code == 402
-    assert client.get(f"/o/{oid2}/scene/1.json?t={t2}").status_code == 404
+    # knowing the test email address, or guessing a key, gets nothing
+    for kw in ({"email": "probe@example.org"}, {"test_key": "guess"}):
+        oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], **kw))
+        jobs.process(oid2)
+        assert "Test details" not in client.get(f"/o/{oid2}?t={t2}").text
+        assert client.get(f"/o/{oid2}/download?t={t2}").status_code == 402
+        assert client.get(f"/o/{oid2}/scene/1.json?t={t2}").status_code == 404
     config.TEST_EMAIL = ""
 
 
@@ -650,3 +662,39 @@ def test_order_form_lists_languages_and_accepts_one(site):
     assert r.status_code == 303
     oid, _ = ids(r)
     assert db.one("SELECT code FROM orders WHERE id=?", oid)["code"] == "es2"
+
+
+def test_security_headers_and_cross_site_forms(site):
+    client, jobs, calls, db = site
+    r = client.get("/")
+    for h in ("content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy",
+              "strict-transport-security"):
+        assert h in r.headers, h
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    r = client.get(f"/o/{oid}?t={t}")
+    assert r.headers["cache-control"] == "no-store" and "noindex" in r.headers["x-robots-tag"]
+    # a form posted from another website is refused, for customers and admin alike
+    evil = {"origin": "https://evil.example"}
+    assert client.post(f"/o/{oid}/partial?t={t}", data={"choice": "cancel"}, headers=evil).status_code == 403
+    assert client.post("/admin/pack", data={"email": "a@b.co", "pages": 5}, headers=evil,
+                       auth=("nem", "pw")).status_code == 403
+    assert client.post("/admin/pack", data={"email": "a@b.co", "pages": 5}, auth=("nem", "pw")).status_code == 403
+
+
+def test_guessing_and_admin_password_limits(site):
+    client, jobs, calls, db = site
+    for _ in range(15):
+        assert client.get("/o/deadbeef?t=nope").status_code == 404
+    assert client.get("/o/deadbeef?t=nope").status_code == 429
+    for _ in range(8):
+        assert client.get("/admin", auth=("nem", "wrong")).status_code == 401
+    assert client.get("/admin", auth=("nem", "wrong")).status_code == 429
+
+
+def test_order_keys_never_reach_the_logs():
+    import logging
+    from app.security import _NoSecrets
+    rec = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d',
+                            ("1.2.3.4", "GET", "/o/abc?t=SECRET", "1.1", 200), None)
+    _NoSecrets().filter(rec)
+    assert "SECRET" not in rec.getMessage()

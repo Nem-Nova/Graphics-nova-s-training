@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, emails, jobs, mailer, paypal
+from app import config, db, emails, jobs, mailer, paypal, security
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
@@ -31,7 +31,34 @@ tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config,
 from datetime import datetime
 from zoneinfo import ZoneInfo
 tpl.env.filters["datefmt"] = lambda t: datetime.fromtimestamp(t or 0, ZoneInfo("America/New_York")).strftime("%b %d, %Y %I:%M %p")
-security = HTTPBasic()
+basic_auth = HTTPBasic(auto_error=False)
+security.quiet_logs()
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    path = request.url.path
+    if security.cross_site_post(request.method, path, request.headers):
+        return PlainTextResponse("This form can only be sent from graphics.novastraining.com.", status_code=403)
+    guessable = path.startswith("/o/") or path.startswith("/packs/balance") or path.startswith("/packs/return")
+    ip = client_ip(request) if guessable else ""
+    if guessable and security.too_many("guess", ip, security.GUESS_MAX, security.GUESS_WINDOW):
+        return PlainTextResponse("Too many wrong links or codes from your connection. Please wait an hour, or "
+                                 "email info@novastraining.com.", status_code=429)
+    resp = await call_next(request)
+    if guessable and (resp.status_code == 404 or "pack_unknown" in resp.headers.get("location", "")
+                      or resp.headers.get("x-guess-miss")):
+        security.record("guess", ip, security.GUESS_WINDOW)
+    if "x-guess-miss" in resp.headers:
+        del resp.headers["x-guess-miss"]
+    for k, v in security.HEADERS.items():
+        resp.headers.setdefault(k, v)
+    if config.PUBLIC_URL.startswith("https://"):
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if security.PRIVATE.match(path):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    return resp
 
 ALLOWED = {".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".pdf", ".gif"}
 MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic",
@@ -55,20 +82,37 @@ def page(request, name, status=200, **ctx):
 
 
 def is_test(o) -> bool:
-    return bool(config.TEST_EMAIL) and o["email"].strip().lower() == config.TEST_EMAIL
+    return bool(o.get("test"))
 
 
-def get_order(oid: str, t: str):
+def test_key_ok(key: str) -> bool:
+    """True only for the secret test key (typing a test email address is not enough)."""
+    return bool(config.TEST_KEY_HASH and key) and hmac.compare_digest(
+        config.TEST_KEY_HASH, hashlib.sha256(key.encode()).hexdigest())
+
+
+def get_order(oid: str, t: str, request: Request | None = None):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if not o or not hmac.compare_digest(o["token"], t or ""):
         raise HTTPException(404, "Order not found. Check the link you were given.")
     return o
 
 
-def admin(creds: HTTPBasicCredentials = Depends(security)):
-    ok = config.ADMIN_PASSWORD and hmac.compare_digest(creds.username, config.ADMIN_USER) \
+def admin(request: Request, creds: HTTPBasicCredentials | None = Depends(basic_auth)):
+    ip = client_ip(request)
+    if security.too_many("admin", ip, security.ADMIN_FAILS, security.ADMIN_WINDOW):
+        raise HTTPException(429, "Too many wrong passwords. Wait 15 minutes and try again.")
+    ok = bool(creds) and bool(config.ADMIN_PASSWORD) and hmac.compare_digest(creds.username, config.ADMIN_USER) \
         and hmac.compare_digest(creds.password, config.ADMIN_PASSWORD)
     if not ok:
+        if creds:                                         # a wrong password, not just the first prompt
+            n = security.record("admin", ip, security.ADMIN_WINDOW)
+            logging.warning("admin login failed from %s (%d in 15 min)", ip, n)
+            if n == security.ADMIN_FAILS:
+                mailer.send(config.NOTIFY_EMAIL, "Admin login blocked on graphics.novastraining.com",
+                            f"{n} wrong admin passwords from {ip} in 15 minutes. That address is blocked for 15 "
+                            "minutes. If this wasn't you, nothing is needed; if it keeps happening, change "
+                            "ADMIN_PASSWORD.")
         raise HTTPException(401, "Admin login required", headers={"WWW-Authenticate": "Basic"})
     return True
 
@@ -365,8 +409,6 @@ _cap_alerted = {"day": ""}
 
 def page_limits(n: int, email: str, ip: str) -> str:
     """'' if this upload may go ahead, else a message for the customer."""
-    if config.TEST_EMAIL and email.lower() == config.TEST_EMAIL:
-        return ""
     since = time.time() - 86400
     total = db.one("SELECT COALESCE(SUM(source_pages),0) AS n FROM orders WHERE created>?", since)["n"]
     if total + n > config.DAILY_PAGE_CAP:
@@ -420,7 +462,11 @@ def normalise_picture(data: bytes):
 async def create_order(request: Request, files: list[UploadFile] = File(default=[]),
                        email: str = Form(""), name: str = Form(""), purpose: str = Form(""),
                        code: str = Form("ueb2"), math_code: str = Form("ueb"), rights: str = Form(""),
-                       delivery: str = Form("digital")):
+                       delivery: str = Form("digital"), test_key: str = Form("")):
+    testing = test_key_ok(test_key)
+    if not testing and security.record("order", client_ip(request), security.ORDERS_WINDOW) > security.ORDERS_MAX:
+        return index_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
+                          "last few minutes. Please wait 10 minutes and try again.")], form={})
     form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery}
     if delivery == "mail":
         log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit",
@@ -437,7 +483,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         errors.append(("rights", "Confirm you have the right to make an accessible copy of this material."))
     if not any(f.filename for f in files):
         errors.append(("files", "Choose at least one picture or PDF to upload."))
-    oid = secrets.token_hex(4)
+    oid = secrets.token_hex(6)
     d = jobs.order_dir(oid)
     if not errors:
         os.makedirs(d, exist_ok=True)
@@ -450,7 +496,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
             import shutil; shutil.rmtree(d, ignore_errors=True)
     ip = client_ip(request)
     if not errors:
-        limit_msg = page_limits(n, email.strip(), ip)
+        limit_msg = "" if testing else page_limits(n, email.strip(), ip)
         if limit_msg:
             errors.append(("files", limit_msg))
             import shutil; shutil.rmtree(d, ignore_errors=True)
@@ -461,7 +507,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)
               VALUES(?,?,?,?,?,?,?,?,?,?,?)""", oid, token, email.strip(), name.strip()[:100], now, now,
            "queued", code, math_code, purpose.strip()[:1500], n)
-    db.run("UPDATE orders SET ip=? WHERE id=?", ip[:64], oid)
+    db.run("UPDATE orders SET ip=?, test=? WHERE id=?", ip[:64], 1 if testing else 0, oid)
     jobs.enqueue(oid)
     link = f"{config.PUBLIC_URL}/o/{oid}?t={token}"
     n_pages = (db.one("SELECT source_pages FROM orders WHERE id=?", oid) or {}).get("source_pages") or 0
@@ -698,7 +744,10 @@ def pack_return(request: Request, code: str = "", token: str = ""):
 @app.get("/packs/balance", response_class=HTMLResponse)
 def pack_balance(request: Request, code: str = ""):
     p = db.one("SELECT * FROM packs WHERE code=? AND status='active'", code.strip().upper()) if code else None
-    return page(request, "pack_balance.html", code=code, p=p, looked=bool(code))
+    resp = page(request, "pack_balance.html", code=code, p=p, looked=bool(code))
+    if code and not p:
+        resp.headers["x-guess-miss"] = "1"
+    return resp
 
 
 # ------------------------------------------------------------------ admin

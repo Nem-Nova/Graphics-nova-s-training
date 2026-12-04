@@ -36,7 +36,7 @@ def conn():
         if "visitor" not in cols:
             c.execute("ALTER TABLE interest ADD COLUMN visitor TEXT")
         ocols = [r[1] for r in c.execute("PRAGMA table_info(orders)")]
-        for col in ("ai_in", "ai_out", "partial_ok"):
+        for col in ("ai_in", "ai_out", "partial_ok", "test"):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} INTEGER DEFAULT 0")
         if "ip" not in ocols:
