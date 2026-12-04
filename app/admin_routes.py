@@ -237,7 +237,7 @@ def orders_csv(request: Request):
 
 
 BULK_ORDER = {"set_status": "change status", "mark_paid": "mark paid", "cancel": "cancel", "resend": "send link",
-              "retry": "convert again", "delete_files": "delete files and details"}
+              "retry": "start over (Claude converts again)", "delete_files": "delete files and details"}
 
 
 @router.post("/orders/bulk")
@@ -261,7 +261,7 @@ async def orders_bulk(request: Request):
         # bulk cancel never cancels a paid order (refund those one by one); bulk delete needs the tick passed on
         r = order_action(oid, action=action, confirm=form.get("confirm", "") if action == "delete_files" else "",
                          amount="", note=form.get("note", ""),
-                         status=form.get("status", ""), notify=form.get("notify", ""), pages="",
+                         status=form.get("new_status", ""), notify=form.get("notify", ""), pages="",
                          instruction="", mode="fresh", return_to="")
         problem = _err_of(r)
         if problem:
@@ -331,11 +331,13 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
             text, mode, notify = "", "fresh", "1"
             if o["status"] == "paid":
                 return back(url, err="Paid orders are only re-run one at a time, from the order page.")
-        if o["status"] not in INSTRUCTABLE:
-            return back(url, err="Claude can't work on this order right now. It's either converting already or "
-                                 "hasn't been converted yet.")
         if o.get("files_deleted") or not os.path.isdir(jobs.order_dir(oid)):
             return back(url, err="This order's pictures have been deleted, so Claude can't work on it again.")
+        if o["status"] in ("queued", "processing", "revising"):
+            return back(url, err="Claude is already working on this order. Wait for this version, then reply.")
+        if o["status"] not in INSTRUCTABLE:
+            return back(url, err=f"Claude can't work on a {o['status']} order. Change its status first if you "
+                                 "need to.")
         if mode not in ("revise", "fresh"):
             mode = "revise"
         if mode == "revise" and not text:
@@ -356,6 +358,8 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
                                      "refresh this page to see Claude's reply.")
 
     if action == "resend":
+        if not o["email"]:
+            return back(url, err="This order has no email address any more (its details were deleted).")
         if o["status"] in ("paid",):
             mailer.send(o["email"], "Your tactile graphics are ready to download", emails.paid(order_link(o), o))
         else:
@@ -376,6 +380,8 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
         return back(url, "Marked paid." + (" The customer was emailed their download link." if notify else ""))
 
     if action == "cancel":
+        if o["status"] == "cancelled":
+            return back(url, err="This order is already cancelled.")
         if o["status"] == "paid" and not confirm:
             return back(url, err="This order is paid. Refund it first, or tick the box to cancel it anyway.")
         db.update_order(oid, status="cancelled")
@@ -416,14 +422,20 @@ def order_action(oid: str, action: str = Form(""), confirm: str = Form(""), amou
             admin_log("order", oid, f"{'full' if full else 'partial'} PayPal refund {dollars(done)}", note)
             msg = f"Refunded {dollars(done)} through PayPal."
         elif o["paid_via"] == "pack":
-            n = o["workable_pages"] if not pages.strip() else (int(pages) if pages.strip().isdigit() else -1)
-            if n <= 0 or n > o["workable_pages"]:
-                return back(url, err=f"Enter how many pages to give back, from 1 to {o['workable_pages']}.")
+            given = db.one("SELECT COALESCE(SUM(pages),0) n FROM refunds WHERE kind='order' AND ref=? "
+                           "AND method='pack pages'", oid)["n"]
+            left = (o["workable_pages"] or 0) - given
+            if left <= 0:
+                return back(url, err="Every page of this order has already gone back to the pack.")
+            n = left if not pages.strip() else (int(pages) if pages.strip().isdigit() else -1)
+            if n <= 0 or n > left:
+                return back(url, err=f"Enter how many pages to give back, from 1 to {left}"
+                                     + (f" ({given} already returned)." if given else "."))
             db.run("UPDATE packs SET pages_left = pages_left + ?, pages_total = MAX(pages_total, pages_left + ?) "
                    "WHERE code=?", n, n, o["pack_code"])
             db.run("INSERT INTO refunds(created, kind, ref, method, amount_cents, pages, status, note) "
                    "VALUES(?,?,?,?,?,?,?,?)", now, "order", oid, "pack pages", 0, n, "COMPLETED", note)
-            full = n >= o["workable_pages"]
+            full = given + n >= o["workable_pages"]
             if full:
                 db.update_order(oid, status="refunded")
             admin_log("order", oid, f"{n} page(s) returned to pack {o['pack_code']}", note)
@@ -593,7 +605,7 @@ async def packs_bulk(request: Request):
         else:
             pages, act = n, action
         r = pack_action(code, action=act, confirm=form.get("confirm", ""), amount="", pages=pages,
-                        note=form.get("note", "") or (f"bulk: {names[action]}"), notify="")
+                        note=form.get("bulk_note", "") or (f"bulk: {names[action]}"), notify="")
         problem = _err_of(r)
         (skipped.append(f"{code} ({problem})") if problem else None)
         done += 0 if problem else 1
@@ -670,6 +682,8 @@ def pack_action(code: str, action: str = Form(""), confirm: str = Form(""), amou
         admin_log("pack", code, "note saved")
         return back(url, "Note saved.")
     if action == "resend":
+        if not o["email"]:
+            return back(url, err="This order has no email address any more (its details were deleted).")
         mailer.send(p["email"], "Your Nova's Training page pack code", emails.pack(code, p["pages_left"]))
         admin_log("pack", code, "code emailed to customer")
         return back(url, "Pack code emailed to the customer.")

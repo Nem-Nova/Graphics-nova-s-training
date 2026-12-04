@@ -115,7 +115,8 @@
 
 {% elif o.status == 'cancelled' %}
 <h2>Order cancelled</h2>
-<p>You weren't charged. <a href="/">Start a new order</a> whenever you're ready.</p>
+{% if o.paid_at or o.paid_via %}<p>This order was cancelled after it was paid for. If you're due a refund, it goes back to how you paid{% if o.refunded_cents %} ({{ dollars(o.refunded_cents) }} refunded so far){% endif %}. Questions? Email <a href="mailto:info@novastraining.com">info@novastraining.com</a>.</p>
+{% else %}<p>You weren't charged. <a href="/">Start a new order</a> whenever you're ready.</p>{% endif %}
 
 {% elif o.status in ('not_workable', 'failed') %}
 <h2>What happened</h2>

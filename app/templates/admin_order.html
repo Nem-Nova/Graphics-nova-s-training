@@ -7,7 +7,7 @@
 <ul>
   <li>Customer: {% if name_shown %}{{ name_shown }}, {% endif %}{{ o.email or 'deleted' }}{% if o.email %}. <a href="/admin/email?order={{ o.id }}">Send a Nova's Training email (with logo)</a>, or <a href="{{ email_link }}">write in your own email program</a>{% endif %}</li>
   <li>Placed {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
-  <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile pages</li>
+  <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile page{{ '' if o.tactile_pages == 1 else 's' }}</li>
   <li>Braille: {{ o.code }} for words, {{ o.math_code }} for math</li>
   <li>Purpose given: {{ o.purpose or 'none' }}</li>
   <li>Price {{ dollars(o.price_cents or 0) }}{% if o.discount_code %}, discount code {{ o.discount_code }} ({{ dollars(off) }} off){% endif %}; total {{ dollars(final) }}</li>

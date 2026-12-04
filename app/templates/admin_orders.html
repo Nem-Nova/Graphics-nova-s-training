@@ -39,7 +39,7 @@
       <option value="delete_files">Delete files and customer details</option>
     </select>
     <label for="b-status">New status (for "Change status")</label>
-    <select id="b-status" name="status">{% for s in settable %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
+    <select id="b-status" name="new_status">{% for s in settable %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
     <label for="b-note">Reason or note (saved in each order's history)</label><input type="text" id="b-note" name="note">
     <div class="choice"><input type="checkbox" id="b-notify" name="notify" value="1"><label for="b-notify">Email customers (for "Mark paid" and "Cancel")</label></div>
     <div class="choice"><input type="checkbox" id="b-confirm" name="confirm" value="1"><label for="b-confirm">Yes, I'm sure (needed to mark paid, cancel or delete)</label></div>

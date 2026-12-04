@@ -709,7 +709,9 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
     prev_dir = os.path.join(jobs.order_dir(oid), "preview")
     previews = sorted(os.listdir(prev_dir)) if os.path.isdir(prev_dir) else []
     return page(request, "order.html", o=o, t=t, new=new, msg=msg, previews=previews, formats=order_formats(oid),
-                status_text=STATUS_TEXT.get(o["status"], o["status"]),
+                status_text=("This order was cancelled after it was paid for."
+                             if o["status"] == "cancelled" and (o.get("paid_at") or o.get("paid_via"))
+                             else STATUS_TEXT.get(o["status"], o["status"])),
                 notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
                 skipped=json.loads(o.get("skipped") or "[]") if o["status"] == "proof" else [],
                 link=f"{config.PUBLIC_URL}/o/{oid}?t={t}", discount=discounts.get(o.get("discount_code") or ""),
@@ -728,7 +730,10 @@ def scene_json(oid: str, n: int, t: str = "", raw: int = 0):
 @app.get("/o/{oid}/status.json")
 def order_status(oid: str, t: str = ""):
     o = get_order(oid, t)
-    return JSONResponse({"status": o["status"], "text": STATUS_TEXT.get(o["status"], o["status"])})
+    text = STATUS_TEXT.get(o["status"], o["status"])
+    if o["status"] == "cancelled" and (o.get("paid_at") or o.get("paid_via")):
+        text = "This order was cancelled after it was paid for."
+    return JSONResponse({"status": o["status"], "text": text})
 
 
 @app.get("/o/{oid}/preview/{name}")

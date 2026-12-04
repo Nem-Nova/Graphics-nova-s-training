@@ -849,6 +849,9 @@ def test_admin_pack_actions_and_pack_order_refund(site):
     _admin_post(client, f"/admin/order/{oid}/action", action="refund", confirm="1")
     assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 10
     assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "refunded"
+    r = _admin_post(client, f"/admin/order/{oid}/action", action="refund", confirm="1", pages="1")   # not twice
+    assert "already" in r.headers["location"]
+    assert db.one("SELECT pages_left FROM packs WHERE code=?", code)["pages_left"] == 10
     _admin_post(client, f"/admin/pack/{code}/action", action="set_pages", pages="25")
     assert db.one("SELECT pages_left, pages_total FROM packs WHERE code=?", code) == {"pages_left": 25, "pages_total": 25}
     _admin_post(client, f"/admin/pack/{code}/action", action="deactivate")
@@ -946,8 +949,9 @@ def test_bulk_actions_and_filters(site):
     csv_text = client.get("/admin/orders.csv?customer=school.org", auth=a).text
     assert csv_text.startswith("order,placed,status") and "one@school.org" in csv_text and "three@home.net" not in csv_text
     # bulk change status on ticked orders
-    r = _admin_post(client, "/admin/orders/bulk", bulk_action="set_status", status="cancelled", ids=[made[0], made[1]])
+    r = _admin_post(client, "/admin/orders/bulk", bulk_action="set_status", new_status="cancelled", status="proof", ids=[made[0], made[1]])
     assert "done for 2" in client.get(r.headers["location"], auth=a).text
+    assert "status=proof" in r.headers["location"]
     assert [db.one("SELECT status FROM orders WHERE id=?", o)["status"] for o in made] == ["cancelled", "cancelled", "proof"]
     # bulk mark paid needs the tick; then works on everything a filter lists
     r = _admin_post(client, "/admin/orders/bulk", bulk_action="mark_paid", all_listed="1", customer="home.net")
@@ -1219,3 +1223,16 @@ def test_admin_login_remembered_on_device(site):
     client.cookies.set("nova_admin", keep, path="/admin")
     assert client.get("/admin", follow_redirects=False).status_code == 303
     assert "every device" in client.get("/admin/login?msg=everywhere").text
+
+
+def test_admin_guards_found_in_live_testing(site):
+    client, jobs, calls, db = site
+    oid, t = _paid_by_paypal(client, jobs)
+    A = f"/admin/order/{oid}/action"
+    _admin_post(client, A, action="cancel", confirm="1")
+    assert "already" in _admin_post(client, A, action="cancel", confirm="1").headers["location"]
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "cancelled after it was paid" in page and "weren&#39;t charged" not in page and "weren't charged" not in page
+    _admin_post(client, A, action="delete_files", confirm="1")
+    assert "no%20email" in _admin_post(client, A, action="resend").headers["location"]
+    assert "deleted" in _admin_post(client, A, action="instruct", instruction="x").headers["location"]
