@@ -1185,3 +1185,37 @@ def test_branded_email_to_customer(site):
     _admin_post(client, "/admin/packs/create", email="jo@school.org", pages="5")
     code = db.one("SELECT code FROM packs WHERE email='jo@school.org'")["code"]
     assert "Hi Jo," in client.get(f"/admin/email?pack={code}", auth=("nem", "testpass")).text
+
+
+def test_admin_login_remembered_on_device(site):
+    import time as _t
+    from app import adminauth
+    client, jobs, calls, db = site
+    origin = {"origin": "https://graphics.test"}
+    r = client.post("/admin/login", data={"password": "testpass", "next": "/admin"}, headers=origin,
+                    follow_redirects=False)
+    sc = r.headers["set-cookie"]
+    assert "Max-Age=2592000" in sc and "HttpOnly" in sc and "SameSite=strict" in sc and "Path=/admin" in sc
+    assert client.get("/admin", follow_redirects=False).status_code == 200
+    # shared computer: no lasting cookie
+    client.cookies.clear()
+    r = client.post("/admin/login", data={"password": "testpass", "shared": "1"}, headers=origin,
+                    follow_redirects=False)
+    assert "Max-Age" not in r.headers["set-cookie"]
+    # an older remembered login renews itself on use
+    old = adminauth.new_session(True)
+    exp, kind, _ = old.split(".")
+    import hmac, hashlib
+    exp2 = str(int(_t.time()) + 10 * 86400)
+    sig = hmac.new(adminauth._session_key(), f"admin|r|{exp2}".encode(), hashlib.sha256).hexdigest()
+    client.cookies.clear()
+    client.cookies.set("nova_admin", f"{exp2}.r.{sig}", path="/admin")
+    r = client.get("/admin/orders")
+    assert r.status_code == 200 and "Max-Age=2592000" in r.headers.get("set-cookie", "")
+    # sign out everywhere: an old cookie stops working
+    keep = adminauth.new_session(True)
+    client.post("/admin/logout", data={"everywhere": "1"}, headers=origin, follow_redirects=False)
+    client.cookies.clear()
+    client.cookies.set("nova_admin", keep, path="/admin")
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+    assert "every device" in client.get("/admin/login?msg=everywhere").text

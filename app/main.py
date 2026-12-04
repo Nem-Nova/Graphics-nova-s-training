@@ -73,6 +73,10 @@ async def protect(request: Request, call_next):
         security.record("guess", ip, security.GUESS_WINDOW)
     if "x-guess-miss" in resp.headers:
         del resp.headers["x-guess-miss"]
+    if path.startswith("/admin") and path != "/admin/logout" and resp.status_code < 400 \
+            and adminauth.needs_renewal(request.cookies.get(adminauth.SESSION_COOKIE, "")) \
+            and "set-cookie" not in resp.headers:
+        set_admin_cookie(resp, request, remember=True)
     for k, v in security.HEADERS.items():
         resp.headers.setdefault(k, v)
     if config.PUBLIC_URL.startswith("https://"):
@@ -155,12 +159,15 @@ def _safe_next(nxt: str) -> str:
     return nxt if re.fullmatch(r"/admin(/[A-Za-z0-9/_.-]*)?", nxt or "") else "/admin"
 
 
-def _login_response(nxt: str, request: Request):
-    r = RedirectResponse(_safe_next(nxt), status_code=303)
-    r.set_cookie(adminauth.SESSION_COOKIE, adminauth.new_session(), max_age=adminauth.SESSION_HOURS * 3600,
-                 httponly=True, samesite="strict", path="/admin",
-                 secure=request.url.scheme == "https")
+def set_admin_cookie(r, request: Request, remember: bool = True):
+    r.set_cookie(adminauth.SESSION_COOKIE, adminauth.new_session(remember),
+                 max_age=adminauth.REMEMBER_DAYS * 86400 if remember else None,   # shared computer: gone on close
+                 httponly=True, samesite="strict", path="/admin", secure=request.url.scheme == "https")
     return r
+
+
+def _login_response(nxt: str, request: Request, remember: bool = True):
+    return set_admin_cookie(RedirectResponse(_safe_next(nxt), status_code=303), request, remember)
 
 
 @app.get("/admin/login", response_class=HTMLResponse)
@@ -169,21 +176,24 @@ def admin_login_page(request: Request, next: str = "/admin", msg: str = ""):
 
 
 @app.post("/admin/login")
-def admin_login(request: Request, password: str = Form(""), next: str = Form("/admin")):
+def admin_login(request: Request, password: str = Form(""), next: str = Form("/admin"), shared: str = Form("")):
     ip = client_ip(request)
     if security.too_many("admin", ip, security.ADMIN_FAILS, security.ADMIN_WINDOW):
         return page(request, "admin_login.html", status=429, next=_safe_next(next), msg="",
                     error="Too many wrong passwords. Wait 15 minutes, or reset your password.")
     if adminauth.password_ok(password):
-        return _login_response(next, request)
+        return _login_response(next, request, remember=not shared)
     _admin_failed(ip)
     return page(request, "admin_login.html", status=401, next=_safe_next(next), msg="",
                 error="That password isn't right. Try again, or reset it.")
 
 
 @app.post("/admin/logout")
-def admin_logout():
-    r = RedirectResponse("/admin/login?msg=out", status_code=303)
+def admin_logout(everywhere: str = Form("")):
+    if everywhere:
+        adminauth.sign_out_everywhere()
+        admin_log("admin", "", "signed out on every device")
+    r = RedirectResponse("/admin/login?msg=" + ("everywhere" if everywhere else "out"), status_code=303)
     r.delete_cookie(adminauth.SESSION_COOKIE, path="/admin")
     return r
 

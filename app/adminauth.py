@@ -2,8 +2,9 @@
 
 - The password is stored as a scrypt hash in DATA_DIR/admin_auth.json once set through the reset page.
   Until then the ADMIN_PASSWORD setting from /etc/nova-graphics.env is used.
-- Logging in sets a signed, HttpOnly, SameSite=Strict cookie for 12 hours. Changing the password ends every
-  session.
+- Logging in sets a signed, HttpOnly, SameSite=Strict cookie. "Keep me signed in" (the default) lasts 30 days
+  and renews itself while the admin keeps using it; a shared-computer login lasts 12 hours and ends when the
+  browser closes. Changing the password, or "Sign out everywhere", ends every session on every device.
 - "Forgot password" emails a one-time link to NOTIFY_EMAIL only (no address can be typed in), valid 60 minutes.
 """
 from __future__ import annotations
@@ -12,7 +13,9 @@ import hashlib, hmac, json, os, secrets, time
 from app import config
 
 SESSION_COOKIE = "nova_admin"
-SESSION_HOURS = 12
+SESSION_HOURS = 12            # shared-computer login
+REMEMBER_DAYS = 30           # "keep me signed in on this device"
+RENEW_WHEN_DAYS_LEFT = 27    # renew a remembered login at most about once every 3 days of use
 RESET_MINUTES = 60
 MIN_LENGTH = 12
 
@@ -73,21 +76,36 @@ def _session_key() -> bytes:
     return bytes.fromhex(k)
 
 
-def new_session() -> str:
-    exp = str(int(time.time() + SESSION_HOURS * 3600))
-    sig = hmac.new(_session_key(), f"admin|{exp}".encode(), hashlib.sha256).hexdigest()
-    return f"{exp}.{sig}"
+def new_session(remember: bool = True) -> str:
+    kind = "r" if remember else "s"
+    exp = str(int(time.time() + (REMEMBER_DAYS * 86400 if remember else SESSION_HOURS * 3600)))
+    sig = hmac.new(_session_key(), f"admin|{kind}|{exp}".encode(), hashlib.sha256).hexdigest()
+    return f"{exp}.{kind}.{sig}"
+
+
+def session_info(value: str) -> dict | None:
+    """{'remember': bool, 'expires': ts} for a valid login cookie, else None."""
+    try:
+        exp, kind, sig = (value or "").split(".", 2)
+        if int(exp) < time.time() or kind not in ("r", "s"):
+            return None
+    except ValueError:
+        return None
+    want = hmac.new(_session_key(), f"admin|{kind}|{exp}".encode(), hashlib.sha256).hexdigest()
+    return {"remember": kind == "r", "expires": int(exp)} if hmac.compare_digest(want, sig) else None
 
 
 def session_ok(value: str) -> bool:
-    try:
-        exp, sig = (value or "").split(".", 1)
-        if int(exp) < time.time():
-            return False
-    except ValueError:
-        return False
-    want = hmac.new(_session_key(), f"admin|{exp}".encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(want, sig)
+    return session_info(value) is not None
+
+
+def needs_renewal(value: str) -> bool:
+    i = session_info(value)
+    return bool(i and i["remember"] and i["expires"] - time.time() < RENEW_WHEN_DAYS_LEFT * 86400)
+
+
+def sign_out_everywhere():
+    _write("admin_session_key.json", {"key": secrets.token_hex(32)})
 
 
 def new_reset_token() -> str:

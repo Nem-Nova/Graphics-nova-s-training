@@ -8,6 +8,7 @@
     <li><a href="/admin/forgot">Change password</a></li>
   </ul>
   <form method="post" action="/admin/logout" class="inline"><button type="submit">Log out</button></form>
+  <form method="post" action="/admin/logout" class="inline"><input type="hidden" name="everywhere" value="1"><button type="submit">Log out on every device</button></form>
 </nav>
 {% if msg %}<div class="notice" role="status">{{ msg }}</div>{% endif %}
 {% if err %}<div class="notice bad" role="alert">{{ err }}</div>{% endif %}

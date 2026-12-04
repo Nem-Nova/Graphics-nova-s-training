@@ -2,13 +2,18 @@
 {% block title %}Admin login{% endblock %}
 {% block main %}
 <h1>Admin login</h1>
-{% if msg == 'out' %}<div class="notice" role="status">You're logged out.</div>{% endif %}
+{% if msg == 'out' %}<div class="notice" role="status">You're logged out on this device.</div>{% endif %}
+{% if msg == 'everywhere' %}<div class="notice" role="status">You're logged out on every device. Log in again on each one you use.</div>{% endif %}
 {% if error %}<div class="notice bad" role="alert">{{ error }}</div>{% endif %}
 <form method="post" action="/admin/login">
   <input type="hidden" name="next" value="{{ next }}">
   <div class="field">
     <label for="password">Password</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+  </div>
+  <div class="field">
+    <label><input type="checkbox" name="shared" value="1"> This is a shared or public computer (log me out when the browser closes)</label>
+    <p class="hint">Leave it unticked on your own phone or computer: you'll stay logged in for 30 days, and every visit pushes that back, so you only log in again after a month away.</p>
   </div>
   <button type="submit">Log in</button>
 </form>
