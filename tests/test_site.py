@@ -698,3 +698,40 @@ def test_order_keys_never_reach_the_logs():
                             ("1.2.3.4", "GET", "/o/abc?t=SECRET", "1.1", 200), None)
     _NoSecrets().filter(rec)
     assert "SECRET" not in rec.getMessage()
+
+
+def test_privacy_terms_and_customer_delete(site):
+    client, jobs, calls, db = site
+    assert "How long we keep it" in client.get("/privacy").text and "Fair use" in client.get("/terms").text
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    origin = {"origin": "https://graphics.test"}
+    r = client.post(f"/o/{oid}/delete?t={t}", data={}, headers=origin, follow_redirects=False)
+    assert "delete_confirm" in r.headers["location"] and os.path.isdir(jobs.order_dir(oid))
+    r = client.post(f"/o/{oid}/delete?t={t}", data={"confirm": "yes"}, headers=origin, follow_redirects=False)
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "deleted" and o["email"] == "" and not os.path.exists(jobs.order_dir(oid))
+    assert "have been removed" in client.get(f"/o/{oid}?t={t}").text
+
+
+def test_retention_schedule(site):
+    client, jobs, calls, db = site
+    from app import retention
+    import time as _t
+    old, paid = [ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))[0] for _ in range(2)]
+    for oid in (old, paid):
+        jobs.process(oid)
+    day = 86400
+    db.run("UPDATE orders SET created=?, ip='9.9.9.9' WHERE id=?", _t.time() - 31 * day, old)
+    db.run("UPDATE orders SET status='paid', paid_at=?, created=? WHERE id=?", _t.time() - 91 * day,
+           _t.time() - 91 * day, paid)
+    r = retention.run_once()
+    assert r["unpaid"] == 1 and r["paid_files"] == 1
+    o = db.one("SELECT * FROM orders WHERE id=?", old)
+    assert o["email"] == "" and o["ip"] is None and not os.path.exists(jobs.order_dir(old))
+    p = db.one("SELECT * FROM orders WHERE id=?", paid)
+    assert p["email"] and p["files_deleted"] and not os.path.exists(jobs.order_dir(paid))
+    assert client.get(f"/o/{paid}/download?t={p['token']}").status_code == 410
+    db.run("UPDATE orders SET paid_at=? WHERE id=?", _t.time() - 366 * day, paid)
+    retention.run_once()
+    assert db.one("SELECT email FROM orders WHERE id=?", paid)["email"] == ""

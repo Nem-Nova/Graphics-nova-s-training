@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, emails, jobs, mailer, paypal, security
+from app import config, db, emails, jobs, mailer, paypal, security, retention
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 async def lifespan(_app):
     db.conn()
     jobs.start()
+    retention.start()
     mailer.start_pairing()
     yield
 
@@ -74,6 +75,7 @@ STATUS_TEXT = {
     "not_workable": "We couldn't make a clear tactile graphic from this upload. You have not been charged.",
     "failed": "Something went wrong converting your order. Nova's Training has been notified and you have not been charged.",
     "cancelled": "This order was cancelled. You have not been charged.",
+    "deleted": "You deleted this order. Its pictures, files and your details have been removed.",
 }
 
 
@@ -300,6 +302,16 @@ def healthz():
             "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0)}
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page(request: Request):
+    return page(request, "privacy.html")
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_page(request: Request):
+    return page(request, "terms.html")
+
+
 @app.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     return (f"User-agent: *\nAllow: /\nDisallow: /o/\nDisallow: /admin\nDisallow: /packs/\n"
@@ -308,7 +320,7 @@ def robots():
 
 @app.get("/sitemap.xml")
 def sitemap():
-    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/packs"]
+    urls = [f"{config.PUBLIC_URL}/", f"{config.PUBLIC_URL}/packs", f"{config.PUBLIC_URL}/privacy", f"{config.PUBLIC_URL}/terms"]
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
             + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     return Response(body, media_type="application/xml")
@@ -585,6 +597,18 @@ def partial_choice(oid: str, t: str = "", choice: str = Form("")):
     return RedirectResponse(f"/o/{oid}?t={t}&msg=partial_ok", status_code=303)
 
 
+@app.post("/o/{oid}/delete")
+def delete_order(oid: str, t: str = "", confirm: str = Form("")):
+    """Customer deletes their uploads, files and details now."""
+    o = get_order(oid, t)
+    if o["status"] in ("queued", "processing", "revising"):
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=delete_wait#delete", status_code=303)
+    if confirm != "yes":
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=delete_confirm#delete", status_code=303)
+    retention.forget_order(oid, status="deleted")
+    return RedirectResponse(f"/o/{oid}?t={t}&msg=deleted", status_code=303)
+
+
 @app.post("/o/{oid}/pay/paypal")
 def pay_paypal(oid: str, t: str = ""):
     o = get_order(oid, t)
@@ -684,6 +708,9 @@ def download(oid: str, t: str = "", fmt: str = "swell"):
     o = get_order(oid, t)
     if o["status"] != "paid" and not (is_test(o) and o["status"] == "proof"):
         raise HTTPException(402, "This order hasn't been paid yet.")
+    if o.get("files_deleted"):
+        raise HTTPException(410, "These files were deleted 90 days after payment, as our privacy policy says. "
+                                 "Email info@novastraining.com if you need them made again.")
     name, media, ext = DOWNLOADS.get(fmt, DOWNLOADS["swell"])
     path = os.path.join(jobs.order_dir(oid), name)
     if not os.path.exists(path):

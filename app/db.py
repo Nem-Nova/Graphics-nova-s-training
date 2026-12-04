@@ -30,6 +30,7 @@ def conn():
         os.makedirs(config.DATA_DIR, exist_ok=True)
         c = sqlite3.connect(os.path.join(config.DATA_DIR, "graphics.db"), timeout=30, isolation_level=None)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA secure_delete=ON")       # deleted personal data is overwritten, not left in free pages
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
         cols = [r[1] for r in c.execute("PRAGMA table_info(interest)")]
@@ -39,6 +40,8 @@ def conn():
         for col in ("ai_in", "ai_out", "partial_ok", "test"):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} INTEGER DEFAULT 0")
+        if "files_deleted" not in ocols:
+            c.execute("ALTER TABLE orders ADD COLUMN files_deleted REAL DEFAULT 0")
         if "ip" not in ocols:
             c.execute("ALTER TABLE orders ADD COLUMN ip TEXT")
         if "skipped" not in ocols:

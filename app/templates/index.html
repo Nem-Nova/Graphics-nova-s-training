@@ -171,7 +171,7 @@
       <div id="order-details">
       <div class="field{{ ' has-error' if 'files' in err }}">
         <label for="files">Pictures or PDF to convert</label>
-        <p class="hint" id="files-hint">On a phone you can take a photo, pick from your photos, or choose a file. JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page.</p>
+        <p class="hint" id="files-hint">On a phone you can take a photo, pick from your photos, or choose a file. JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page. Please cover students' or children's names first; we only need the picture.</p>
         {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
         <input type="file" id="files" name="files" multiple accept="image/*,application/pdf,.pdf,.heic,.heif"
           aria-describedby="files-hint{{ ' files-error' if 'files' in err }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
@@ -221,7 +221,8 @@
       <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
         {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
         <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
-          <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability.</label></div>
+          <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability, and I agree to the <a href="/terms">terms</a>.</label></div>
+        <p class="hint">See how we handle and delete your uploads in our <a href="/privacy">privacy policy</a>.</p>
       </div>
 
       <button type="submit" class="btn btn-blue btn-lg">Get my free proof</button>

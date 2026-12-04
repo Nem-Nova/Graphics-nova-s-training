@@ -11,8 +11,11 @@
   'empty_feedback': 'Please describe what you would like changed.',
   'revision_limit': 'This order has reached the limit of ' ~ config.MAX_REVISIONS ~ ' revisions. Please start a new order or contact us.',
   'decide_first': 'Please tell us below whether to continue without the pages we could not convert.',
-  'partial_ok': 'Thanks. You can now approve and pay for the converted pages.'} %}
-{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid', 'partial_ok') }}" role="alert">{{ messages[msg] }}</div>{% endif %}
+  'partial_ok': 'Thanks. You can now approve and pay for the converted pages.',
+  'deleted': 'Done. Your pictures, files and details have been deleted from our server.',
+  'delete_confirm': 'To delete, tick the box to confirm, then press Delete.',
+  'delete_wait': 'Your order is still being converted. Please wait a minute, then delete it.'} %}
+{% if msg in messages %}<div class="notice{{ ' bad' if msg not in ('paid', 'partial_ok', 'deleted') }}" role="alert">{{ messages[msg] }}</div>{% endif %}
 
 <div id="status" role="status" aria-live="polite" class="status" data-status="{{ o.status }}"
      data-url="/o/{{ o.id }}/status.json?t={{ t }}">{{ status_text }}</div>
@@ -73,10 +76,16 @@
 </form>
 {% else %}<p>You've used all {{ config.MAX_REVISIONS }} revisions for this order.</p>{% endif %}
 
+{% elif o.status == 'paid' and o.files_deleted %}
+<h2>Download</h2>
+<p>These files were deleted 90 days after payment, as our <a href="/privacy">privacy policy</a> says. Email
+<a href="mailto:info@novastraining.com">info@novastraining.com</a> if you need them made again.</p>
+
 {% elif o.status == 'paid' %}
 <h2>Download</h2>
 <p>Pick the file for what you'll print on. All of them are included in your order.</p>
 {% include "_downloads.html" %}
+<p>Your files stay available for 90 days after payment, then they are deleted.</p>
 
 {% elif o.status == 'cancelled' %}
 <h2>Order cancelled</h2>
@@ -86,6 +95,17 @@
 <h2>What happened</h2>
 <p>{{ o.status_reason or status_text }}</p>
 <p><a href="/">Start a new order</a></p>
+{% endif %}
+
+{% if o.status not in ('queued', 'processing', 'revising', 'deleted') and not o.files_deleted %}
+<h2 id="delete">Delete your files</h2>
+<p>We delete uploads automatically (30 days for unpaid orders, 90 days after payment). To delete everything for this
+order now, including your pictures, our files and your contact details:</p>
+<form method="post" action="/o/{{ o.id }}/delete?t={{ t }}">
+  <div class="choice"><input type="checkbox" id="confirm-delete" name="confirm" value="yes">
+    <label for="confirm-delete">I understand this can't be undone{{ ' and my downloads will stop working' if o.status == 'paid' }}.</label></div>
+  <button type="submit" class="secondary">Delete this order</button>
+</form>
 {% endif %}
 
 {% if test %}
