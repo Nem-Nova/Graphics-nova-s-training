@@ -82,7 +82,7 @@ twice. After each update it writes `VERSION`; https://graphics.novastraining.com
 - **Text in another writing system** (Cyrillic, Chinese, Arabic...): UEB can't show it. It is left out with a note;
   a page that is mostly such text is declined without charge. The AI is told never to translate unless the
   customer's purpose asks for it. Offering braille in other languages would mean adding liblouis tables.
-- **Testing changes against real material**: `fuzz.py` (damaged AI plans) and `cmp.py`-style re-renders of saved
+- **Testing changes against real material**: `tools/fuzz_scenes.py` (damaged AI plans) and `cmp.py`-style re-renders of saved
   `scene-N.json` files from the admin order page let you check layout changes without paying for AI readings.
 - **PayPal**: sandbox only accepts PayPal's fake sandbox accounts (developer.paypal.com > Testing Tools >
   Sandbox Accounts). Real accounts fail there by design.
