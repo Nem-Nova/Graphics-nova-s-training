@@ -324,7 +324,7 @@ class Layout:
             x = lb["anchor"][0]
             if x - mx < 0.04 * bw or Mx - x < 0.04 * bw:
                 w = max(w, len(self.cells(lb["segments"])) * CELL_PITCH + 3)
-        return min(w, 40.0)
+        return min(w, 24.0)                  # measured: larger caps push more labels into keys
 
     def _label_room(self, fig):
         w = 0.0
