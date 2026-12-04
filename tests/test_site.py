@@ -499,6 +499,8 @@ def test_transparent_png_and_rotated_photo_become_upright_on_white():
     out = normalise_picture(b.getvalue())
     assert out.mode == "RGB" and out.getpixel((5, 5)) == (255, 255, 255) and out.getpixel((100, 50)) == (0, 0, 0)
     ph = Image.new("RGB", (300, 100), "white")
+    for x in range(20, 280):
+        ph.putpixel((x, 50), (0, 0, 0))
     exif = ph.getexif(); exif[0x0112] = 6                   # "rotate 90" flag, as phones write it
     b = _io.BytesIO(); ph.save(b, "JPEG", exif=exif)
     assert normalise_picture(b.getvalue()).size == (100, 300)
@@ -541,3 +543,46 @@ def test_odd_file_names_are_read_by_contents(site):
     r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
                     files=[("files", ("notes.txt", b"hello", "text/plain"))], follow_redirects=False)
     assert r.status_code == 400
+
+
+def test_awkward_uploads_get_clear_messages(site, tmp_path):
+    """Broken, locked, blank, tiny or enormous files are refused with a plain message, never a crash."""
+    client, jobs, calls, db = site
+    import pymupdf
+    from PIL import Image
+    junk = tmp_path / "broken.pdf"; junk.write_bytes(b"%PDF-1.4 garbage")
+    locked = tmp_path / "locked.pdf"
+    d = pymupdf.open(); d.new_page().insert_text((72, 72), "hi")
+    d.save(str(locked), encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o", user_pw="u")
+    blank = tmp_path / "blank.pdf"
+    d = pymupdf.open(); d.new_page(); d.new_page(width=200*72, height=200*72); d.save(str(blank))
+    tiny = tmp_path / "tiny.png"; Image.new("RGB", (40, 40), "white").save(tiny)
+    white = tmp_path / "white.jpg"; Image.new("RGB", (900, 700), "white").save(white)
+    big = tmp_path / "big.png"; Image.new("1", (12000, 12000), 1).save(big)
+    for f, words in [(junk, "be opened"), (locked, "password-protected"), (blank, "No pages"),
+                     (tiny, "too small"), (white, "looks blank"), (big, "too large")]:
+        r = upload(client, [str(f)])
+        assert r.status_code == 400 and words in r.text, (f.name, r.status_code)
+
+
+def test_blank_pdf_pages_are_skipped(site, tmp_path):
+    client, jobs, calls, db = site
+    import pymupdf
+    pdf = tmp_path / "packet.pdf"
+    d = pymupdf.open()
+    d.new_page().draw_rect(pymupdf.Rect(100, 100, 400, 400), width=4)
+    d.new_page()                                   # "intentionally left blank"
+    d.new_page().draw_circle((300, 300), 120, width=4)
+    d.save(str(pdf))
+    r = upload(client, [str(pdf)])
+    assert r.status_code == 303
+    oid, _ = ids(r)
+    assert db.one("SELECT source_pages FROM orders WHERE id=?", oid)["source_pages"] == 2
+
+
+def test_free_limit_uses_real_address_not_spoofed_header():
+    from app.main import client_ip
+    class R:
+        headers = {"x-forwarded-for": "1.2.3.4, 203.0.113.9"}
+        client = None
+    assert client_ip(R()) == "203.0.113.9"

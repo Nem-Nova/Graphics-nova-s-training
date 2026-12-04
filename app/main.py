@@ -1,5 +1,6 @@
 """graphics.novastraining.com — order site for AI-made tactile graphics."""
 from __future__ import annotations
+from starlette.concurrency import run_in_threadpool
 import hashlib, hmac, io, json, os, re, secrets, time, logging
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
@@ -149,9 +150,18 @@ def drawings():
     return RedirectResponse("/#drawings", status_code=301)
 
 
+def client_ip(request: Request) -> str:
+    """The visitor's address. nginx appends the real one to X-Forwarded-For, so take the LAST entry:
+    anything before it was sent by the visitor and can be made up."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff.strip():
+        return xff.split(",")[-1].strip()
+    return request.client.host if request.client else "?"
+
+
 def visitor_id(request: Request) -> str:
     """Anonymous, non-reversible visitor id (salted hash of IP and browser), only for counting unique people."""
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    ip = client_ip(request)
     ua = request.headers.get("user-agent", "")
     return hashlib.sha256(f"{config.VISITOR_SALT}|{ip}|{ua}".encode()).hexdigest()[:16]
 
@@ -284,12 +294,30 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
             raise ValueError(f"Uploads are limited to {config.MAX_UPLOAD_MB} MB per order.")
         if ext == ".pdf" or data[:5] == b"%PDF-":
             import pymupdf
-            doc = pymupdf.open(stream=data, filetype="pdf")
+            try:
+                doc = pymupdf.open(stream=data, filetype="pdf")
+            except Exception:
+                raise ValueError(f"{f.filename}: this PDF couldn't be opened. It may be damaged; "
+                                 "try saving or exporting it again.")
+            if doc.needs_pass:
+                raise ValueError(f"{f.filename}: this PDF is password-protected. Please remove the password "
+                                 "(or print it to a new PDF) and upload it again.")
+            blank = 0
             for pg in doc:
-                n += 1
-                if n > config.MAX_SOURCE_PAGES:
+                if n + 1 > config.MAX_SOURCE_PAGES:
                     raise ValueError(f"Please upload at most {config.MAX_SOURCE_PAGES} pages per order.")
-                pg.get_pixmap(dpi=150).save(os.path.join(d, f"src-{n:02d}.png"))
+                # 150 dpi, but never more than 5000 px on a side (posters, CAD sheets)
+                long_in = max(pg.rect.width, pg.rect.height, 1) / 72
+                dpi = max(20, min(150, int(5000 / long_in)))
+                try:
+                    pix = pg.get_pixmap(dpi=dpi)
+                except Exception:
+                    raise ValueError(f"{f.filename}: page {pg.number + 1} couldn't be read.")
+                if _is_blank(pix.samples, pix.n):
+                    blank += 1                  # "this page intentionally left blank": skip, don't charge
+                    continue
+                n += 1
+                pix.save(os.path.join(d, f"src-{n:02d}.png"))
             continue
         if ext in (".heic", ".heif"):
             try:
@@ -302,12 +330,24 @@ def _save_upload_pages(files: list[UploadFile], d: str) -> int:
             raise ValueError(f"Please upload at most {config.MAX_SOURCE_PAGES} pages per order.")
         try:
             img = normalise_picture(data)
+        except ValueError as e:
+            raise ValueError(f"{f.filename}: {e}")
         except Exception:
             if ext in (".heic", ".heif"):
                 raise ValueError(f"{f.filename}: this iPhone photo format couldn't be read. Please send it as JPG.")
             raise ValueError(f"{f.filename}: this file couldn't be read as a picture.")
         img.save(os.path.join(d, f"src-{n:02d}.png"))
     return n
+
+
+def _is_blank(samples: bytes, channels: int = 3) -> bool:
+    """True for a page with nothing on it (almost every pixel the same)."""
+    import numpy as np
+    a = np.frombuffer(samples, np.uint8)
+    if a.size == 0:
+        return True
+    a = a[::max(1, channels)][::7]
+    return float(a.std()) < 2.0 and (a < a.mean() - 60).sum() < 20
 
 
 def sniff_ext(data: bytes) -> str:
@@ -356,6 +396,15 @@ def normalise_picture(data: bytes):
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = 120_000_000
     im = Image.open(io.BytesIO(data))
+    w, h = im.size
+    if w * h > 80_000_000:                       # checked before decoding: a 15000x15000 image needs >1 GB
+        im.draft("RGB", (5000, 5000))            # JPEGs can be decoded smaller directly
+        if im.size[0] * im.size[1] > 80_000_000:
+            raise ValueError("this picture is too large (over 80 megapixels). Please send a smaller copy.")
+    if min(w, h) < 100:
+        raise ValueError("this picture is too small to read. Please send a larger or clearer copy.")
+    if max(w, h) / max(min(w, h), 1) > 12:
+        raise ValueError("this picture is a very long, thin strip. Please crop it to the part you need.")
     im.seek(0)                                   # first frame of an animated GIF
     im = ImageOps.exif_transpose(im)
     if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
@@ -365,6 +414,8 @@ def normalise_picture(data: bytes):
     im = im.convert("RGB")
     if max(im.size) > 5000:                      # huge scans/photos: plenty of detail at 5000 px
         im.thumbnail((5000, 5000))
+    if _is_blank(im.convert("L").tobytes(), 1):
+        raise ValueError("this picture looks blank. Please check you chose the right file.")
     return im
 
 
@@ -394,13 +445,13 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
     if not errors:
         os.makedirs(d, exist_ok=True)
         try:
-            n = _save_upload_pages(files, d)
+            n = await run_in_threadpool(_save_upload_pages, files, d)   # keep the site responsive
             if n == 0:
-                raise ValueError("No pages were found in your upload.")
+                raise ValueError("No pages with anything on them were found in your upload.")
         except ValueError as e:
             errors.append(("files", str(e)))
             import shutil; shutil.rmtree(d, ignore_errors=True)
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    ip = client_ip(request)
     if not errors:
         limit_msg = page_limits(n, email.strip(), ip)
         if limit_msg:
