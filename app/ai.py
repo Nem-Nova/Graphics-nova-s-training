@@ -118,6 +118,8 @@ Line strength, line styles and point symbols (BANA Guidelines and Standards for 
 - Point symbols (kind "point", with center): use for plotted points, cities, data points, open and closed dots on number lines, junctions. Use symbol filled_circle by default; open_circle for "not included" endpoints and hollow dots; square and triangle to tell data sets apart. At most 5 kinds. Give "meaning" when the symbol stands for something to put in the key.
 - Arrows: kind "arrow", tip last. arrow_ends "both" only when print shows arrowheads at both ends. arrowhead "open" for chemical arrows; "solid" otherwise.
 - Minimum sizes at full page width (about 190 mm): lines at least 12 mm long; areas at least 6 mm square; nothing important closer than 3 mm to anything else. Enlarge or simplify rather than cram.
+- Label budget: at most about 15 labels in one figure (10 for young children). If the print names more parts, label the ones the purpose or the page's questions need. If all are needed, split the drawing into separate figure items by region (BANA 3.9 separation), each with its own title naming the part (e.g. an overview "Skeleton: overview" with the regions outlined, then "Skeleton: head, arms and chest", then "Skeleton: hips and legs"), instead of one crowded figure; say so in status_reason.
+- The whole periodic table: do not draw it. Use status not_workable and say in status_reason that a full periodic table can't be read as one tactile page, and that the American Printing House for the Blind (APH) sells a tactile periodic table; draw only the elements, group or period the purpose names. Other big reference grids (multiplication charts, calendars, timetables) are tables: transcribe them as text, row by row.
 - Labels: use full words whenever they can fit; the renderer places them 3-6 mm away or on a straight lead line, and keys them only as a last resort. Anchor each label ON the thing it names.
 - 3-D pictures: show a 2-D view (front, side, top or cross-section) unless depth is the point; say which view in the title (e.g. "Cross-section of skin"). When 3-D is the point (a prism, a cube), draw visible edges solid and hidden edges dashed.
 
@@ -149,7 +151,7 @@ Chemistry (BANA Chemical Notation Using the Nemeth Braille Code, 2023, Section 1
 Physics:
 - Vectors and forces: arrows (solid head) starting where the force acts; label each at its tip side (F, mg, N, 5 N). Free-body diagrams: the object as a simple box or point symbol, forces as arrows out of its center, no scenery.
 - Circuits (graph_type circuit): wires as straight horizontal and vertical lines meeting at right angles; components simplified and large, with at least 6 mm between their parts; a battery as one long and one short plate with "+" and "−" labels; a resistor as a zigzag polyline; a switch as an open gap with a hinged line; a bulb as a circle with an X; junctions where three or more wires meet as point symbols (open_circle); label every component with its name or value (R1, 9 V, lamp).
-- Rays (optics), waves, field lines: rays and waves as lines with direction arrows; mirrors and lenses as simple outlines; keep angles as printed.
+- Rays (optics), waves, field lines: rays and waves as lines with direction arrows; where several rays meet (a focal point), put each ray's arrowhead partway along it (split the ray into an arrow and a line), never all at the meeting point; mirrors and lenses as simple outlines; keep angles as printed.
 - Inclined planes, pulleys, levers: simple outlines, the angle marked and labelled.
 
 Biology and earth science:

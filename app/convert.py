@@ -232,14 +232,61 @@ def figure_bbox(fig):
     return a.min(0), a.max(0)
 
 
+MIN_DETAIL_GAP = 4.0     # mm between separate lines, so they read as separate (BANA 2.11: at least 1/8 inch)
+
+
+def _detail_gap(fig):
+    """Smallest typical gap (image px) between two separate shapes that don't touch: the 10th percentile of
+    the closest distance between each pair, ignoring pairs that touch or cross."""
+    if "_gap" in fig:
+        return fig["_gap"]
+    samples = []
+    (mx, my), (Mx, My) = figure_bbox(fig)
+    step = max(Mx - mx, My - my, 1) / 60
+    for sh in fig["shapes"][:80]:
+        if sh["kind"] == "ellipse":
+            (cx, cy), (rx, ry) = sh["center"], sh["radius"]
+            pts = np.array(ellipse_pts(cx, cy, rx, ry, 40))
+        elif sh["kind"] == "point":
+            pts = np.array([sh["center"]], float)
+        else:
+            P = np.array(sh.get("points") or [], float)
+            if len(P) < 2:
+                continue
+            seq = list(P) + ([P[0]] if sh["kind"] == "polygon" else [])
+            pts = []
+            for a, b in zip(seq[:-1], seq[1:]):
+                n = max(1, int(np.linalg.norm(b - a) / step))
+                pts += [a + (b - a) * t for t in np.linspace(0, 1, n + 1)]
+            pts = np.array(pts)
+        samples.append(pts[:200])
+    near = []
+    touch = 0.004 * max(Mx - mx, My - my, 1)
+    for i in range(len(samples)):
+        for j in range(i):
+            d = np.sqrt(((samples[i][:, None, :] - samples[j][None, :, :]) ** 2).sum(-1)).min()
+            if d > touch:
+                near.append(d)
+    fig["_gap"] = float(np.percentile(near, 10)) if len(near) >= 3 else None
+    return fig["_gap"]
+
+
 def target_long_side(fig):
-    """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels."""
+    """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels,
+    and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
     if fig.get("_solo") or fig.get("kind") == "artwork":
         return 186.0
     labels, shapes = len(fig.get("labels", [])), len(fig["shapes"])
     if labels <= 4 and shapes <= 10:
-        return float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
-    return float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
+        base = float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
+    else:
+        base = float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
+    gap = _detail_gap(fig)
+    if gap:
+        (mx, my), (Mx, My) = figure_bbox(fig)
+        need = MIN_DETAIL_GAP / gap * max(Mx - mx, My - my, 1)
+        base = max(base, min(need, 186.0))
+    return base
 
 
 def _script(ch):
