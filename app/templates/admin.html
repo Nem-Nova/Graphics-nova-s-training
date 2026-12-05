@@ -26,6 +26,21 @@
   <li>About ${{ '%.3f'|format(ai.per_page) }} per uploaded page, including revisions.</li>
 </ul>
 
+<h3 id="caching">Prompt caching</h3>
+{% set c = ai.cache %}
+<p>Prompt caching is <strong>{{ 'on' if c.on else 'off' }}</strong>. Claude's instructions are the same for every page, so with caching on,
+Anthropic keeps them for 5 minutes: a page sent within 5 minutes of another pays about 5% for them, but a page with nothing
+else in the last 5 minutes pays 25% extra for them. It pays off when roughly 1 page in 5 or more reuses the cache.</p>
+<ul>
+  <li>Last 30 days: {{ c.pages }} page{{ '' if c.pages == 1 else 's' }} sent with caching on; {{ c.hits }} reused the cache ({{ '%d'|format(c.hit_share * 100) }}%).</li>
+  <li>{% if c.pages == 0 %}No results yet.{% elif c.saved >= 0 %}Caching saved about ${{ '%.2f'|format(c.saved) }}{% else %}Caching cost about ${{ '%.2f'|format(-c.saved) }} extra{% endif %}{% if c.pages %} (instructions cost ${{ '%.2f'|format(c.with_cache) }} with caching, ${{ '%.2f'|format(c.without) }} without){% endif %}.</li>
+  <li>Average pages per order, last 30 days: {{ '%.1f'|format(c.avg_pages) }}.</li>
+</ul>
+<form method="post" action="/admin/settings/prompt-cache">
+  <input type="hidden" name="on" value="{{ '0' if c.on else '1' }}">
+  <button type="submit">{{ 'Turn prompt caching off' if c.on else 'Turn prompt caching on' }}</button>
+</form>
+
 <h2>Mailed copies</h2>
 <ul>
   <li><a href="/admin/feedback">Messages from people who want mailed copies: {{ mail.messages }}{% if mail.unread %}, {{ mail.unread }} unread{% endif %}</a></li>

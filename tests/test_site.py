@@ -48,6 +48,8 @@ def site(tmp_path, monkeypatch):
                 lb["anchor"] = [lb["anchor"][0]*k, lb["anchor"][1]*k]
         if feedback:
             scene["description"] += " (Revised: " + feedback + ")"
+        scene["_usage"] = {"input_tokens": 3000, "output_tokens": 900, "cache_creation_input_tokens": 0,
+                           "cache_read_input_tokens": 5000, "calls": 1}
         return scene
 
     monkeypatch.setattr(jobs, "AI_READ", fake_ai)
@@ -1394,3 +1396,50 @@ def test_orientation_triangle_on_every_page_clear_of_braille(tmp_path):
     for p in lay.pages:
         for x, y in p.dots:
             assert not (x + DOT_DIAM > x_min - 5 and y - DOT_DIAM < ORIENT_INSET + ORIENT_LEG + 5)
+
+
+def test_prompt_caching_request_report_and_toggle(site, tmp_path):
+    import httpx, json as _j
+    from app import ai, settings, admin_routes
+    client, jobs, calls, db = site
+    img = os.path.join(FIX, "pythag_scan.jpg")
+    out = str(tmp_path / "p.png"); ai.prepare_image(img, out)
+    plan = {"status": "ok", "status_reason": "", "title": "T", "description": "d", "items": []}
+    seen = []
+
+    def handler(req):
+        seen.append(_j.loads(req.content))
+        return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {
+            "input_tokens": 3000, "output_tokens": 500, "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 5000},
+            "content": [{"type": "tool_use", "name": "submit_tactile_plan", "input": plan}]})
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    settings.set("prompt_cache", True)
+    sc = ai.read_page(out, api_key="k", client=c)
+    assert seen[-1]["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert sc["_usage"]["cache_read_input_tokens"] == 5000 and sc["_usage"]["calls"] == 1
+    settings.set("prompt_cache", False)
+    ai.read_page(out, api_key="k", client=c)
+    assert isinstance(seen[-1]["system"], str)
+
+    # a job records each page's cache use; the overview reports savings and has the switch
+    settings.set("prompt_cache", True)
+    import time as _t
+    db.run("INSERT INTO ai_calls(created, oid, calls, input, output, cache_write, cache_read, cached) "
+           "VALUES(?,?,?,?,?,?,?,?)", _t.time(), "x", 1, 3000, 500, 5000, 0, 1)
+    db.run("INSERT INTO ai_calls(created, oid, calls, input, output, cache_write, cache_read, cached) "
+           "VALUES(?,?,?,?,?,?,?,?)", _t.time(), "x", 1, 3000, 500, 0, 5000, 1)
+    rep = admin_routes.cache_report(_t.time() - 3600)
+    assert rep["pages"] == 2 and rep["hits"] == 1
+    assert abs(rep["saved"] - (10000 - 5000 * 1.25 - 5000 * 0.05) * 2.0 / 1e6) < 1e-9     # 1 write + 1 read pays off
+    home = client.get("/admin", auth=("nem", "testpass")).text
+    assert "Prompt caching is <strong>on</strong>" in home and "Caching saved about" in home
+    _admin_post(client, "/admin/settings/prompt-cache", on="0")
+    assert settings.get("prompt_cache") is False
+    assert "Turn prompt caching on" in client.get("/admin", auth=("nem", "testpass")).text
+    settings.set("prompt_cache", True)
+
+    # a real conversion stores the cache numbers
+    oid, t = ids(upload(client, [img]))
+    jobs.process(oid)
+    assert db.one("SELECT COUNT(*) n FROM ai_calls WHERE oid=?", oid)["n"] == 1

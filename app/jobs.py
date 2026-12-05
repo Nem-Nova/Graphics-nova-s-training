@@ -1,6 +1,6 @@
 """Background worker: uploaded pages -> AI reading -> refined tactile PDF + proof previews."""
 from __future__ import annotations
-import json, logging, os, queue, shutil, subprocess, threading, traceback
+import json, logging, time, os, queue, shutil, subprocess, threading, traceback
 from app import config, db, emails, formats, mailer
 from app.ai import prepare_image, read_page
 from app.braille import TEXT_NAMES
@@ -116,8 +116,14 @@ def process(oid: str):
             json.dump(raw, open(os.path.join(d, f"raw-{i}.json"), "w"))
         u = scene.pop("_usage", None) or {}
         if u:
-            db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+? WHERE id=?",
-                   int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)), oid)
+            cw, cr = int(u.get("cache_creation_input_tokens", 0)), int(u.get("cache_read_input_tokens", 0))
+            db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+?, "
+                   "ai_cw=COALESCE(ai_cw,0)+?, ai_cr=COALESCE(ai_cr,0)+? WHERE id=?",
+                   int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)), cw, cr, oid)
+            from app import settings
+            db.run("INSERT INTO ai_calls(created, oid, calls, input, output, cache_write, cache_read, cached) "
+                   "VALUES(?,?,?,?,?,?,?,?)", time.time(), oid, int(u.get("calls", 1)), int(u.get("input_tokens", 0)),
+                   int(u.get("output_tokens", 0)), cw, cr, 1 if settings.get("prompt_cache") else 0)
         json.dump(scene, open(scene_path, "w"))
         scenes.append(scene)
         if scene["status"] == "not_workable" or not scene["items"]:

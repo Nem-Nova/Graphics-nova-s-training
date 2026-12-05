@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS refunds(
 CREATE TABLE IF NOT EXISTS discounts(
   code TEXT PRIMARY KEY, kind TEXT, value INTEGER, max_uses INTEGER, uses INTEGER DEFAULT 0, expires REAL,
   active INTEGER DEFAULT 1, note TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS ai_calls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, oid TEXT, calls INTEGER, input INTEGER, output INTEGER,
+  cache_write INTEGER, cache_read INTEGER, cached INTEGER);
 CREATE TABLE IF NOT EXISTS order_messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, oid TEXT, created REAL, role TEXT, text TEXT);
 CREATE INDEX IF NOT EXISTS order_messages_oid ON order_messages(oid);
@@ -50,7 +53,7 @@ def conn():
         if "visitor" not in cols:
             c.execute("ALTER TABLE interest ADD COLUMN visitor TEXT")
         ocols = [r[1] for r in c.execute("PRAGMA table_info(orders)")]
-        for col in ("ai_in", "ai_out", "partial_ok", "test"):
+        for col in ("ai_in", "ai_out", "ai_cw", "ai_cr", "partial_ok", "test"):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} INTEGER DEFAULT 0")
         if "files_deleted" not in ocols:

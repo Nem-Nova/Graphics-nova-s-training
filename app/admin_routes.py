@@ -7,7 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
-from app import config, db, discounts, emails, jobs, mailer, paypal, retention
+from app import settings, config, db, discounts, emails, jobs, mailer, paypal, retention
 from app.pricing import dollars
 from app.main import (EMAIL_RE, STATUS_TEXT, admin, admin_log, new_pack_code, page)
 
@@ -93,7 +93,35 @@ def back(url: str, msg: str = "", err: str = ""):
 
 
 def ai_cost(o) -> float:
-    return ((o.get("ai_in") or 0) * config.AI_PRICE_IN + (o.get("ai_out") or 0) * config.AI_PRICE_OUT) / 1e6
+    return tokens_cost(o.get("ai_in") or 0, o.get("ai_out") or 0, o.get("ai_cw") or 0, o.get("ai_cr") or 0)
+
+
+def tokens_cost(i, o, cw=0, cr=0):
+    """Estimated dollars: uncached input, output, and cache writes/reads at their multiples of the input price."""
+    return (i * config.AI_PRICE_IN + o * config.AI_PRICE_OUT
+            + cw * config.AI_PRICE_IN * config.AI_CACHE_WRITE_MULT
+            + cr * config.AI_PRICE_IN * config.AI_CACHE_READ_MULT) / 1e6
+
+
+def cache_report(since):
+    """What prompt caching did since a time: calls that reused the cache, and dollars saved (negative = cost)."""
+    r = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(cache_write),0) AS cw, "
+               "COALESCE(SUM(cache_read),0) AS cr, COALESCE(SUM(CASE WHEN cache_read>0 THEN 1 END),0) AS hits "
+               "FROM ai_calls WHERE created > ? AND cached=1", since)
+    p = config.AI_PRICE_IN / 1e6
+    with_cache = r["cw"] * p * config.AI_CACHE_WRITE_MULT + r["cr"] * p * config.AI_CACHE_READ_MULT
+    without = (r["cw"] + r["cr"]) * p
+    pages = db.one("SELECT AVG(source_pages) AS a FROM orders WHERE created > ? AND COALESCE(ai_in,0) > 0", since)["a"]
+    return {"pages": r["n"], "hits": r["hits"], "hit_share": (r["hits"] / r["n"]) if r["n"] else 0,
+            "saved": without - with_cache, "with_cache": with_cache, "without": without,
+            "avg_pages": pages or 0, "on": settings.get("prompt_cache")}
+
+
+@router.post("/settings/prompt-cache")
+def toggle_prompt_cache(on: str = Form("")):
+    settings.set("prompt_cache", on == "1")
+    admin_log("settings", "", "prompt caching turned " + ("on" if on == "1" else "off"))
+    return back("/admin#caching", "Prompt caching is now " + ("on." if on == "1" else "off."))
 
 
 def paid_total(o) -> int:
@@ -145,13 +173,15 @@ def overview(request: Request, msg: str = "", err: str = ""):
                    "FROM payments WHERE status='captured'")
     money30 = db.one("SELECT COALESCE(SUM(amount_cents),0) AS paid, COALESCE(SUM(refunded_cents),0) AS refunded "
                      "FROM payments WHERE status='captured' AND captured > ?", since)
-    t = db.one("SELECT COALESCE(SUM(ai_in),0) AS i, COALESCE(SUM(ai_out),0) AS o, "
-               "COALESCE(SUM(CASE WHEN ai_in>0 THEN source_pages END),0) AS p, "
+    t = db.one("SELECT COALESCE(SUM(ai_in),0) AS i, COALESCE(SUM(ai_out),0) AS o, COALESCE(SUM(ai_cw),0) AS cw, "
+               "COALESCE(SUM(ai_cr),0) AS cr, COALESCE(SUM(CASE WHEN ai_in>0 THEN source_pages END),0) AS p, "
                "COALESCE(SUM(CASE WHEN created > ? THEN ai_in END),0) AS i30, "
-               "COALESCE(SUM(CASE WHEN created > ? THEN ai_out END),0) AS o30 FROM orders", since, since)
-    est = lambda i, o: (i * config.AI_PRICE_IN + o * config.AI_PRICE_OUT) / 1e6
-    ai = {"total": est(t["i"], t["o"]), "last30": est(t["i30"], t["o30"]),
-          "per_page": est(t["i"], t["o"]) / t["p"] if t["p"] else 0}
+               "COALESCE(SUM(CASE WHEN created > ? THEN ai_out END),0) AS o30, "
+               "COALESCE(SUM(CASE WHEN created > ? THEN ai_cw END),0) AS cw30, "
+               "COALESCE(SUM(CASE WHEN created > ? THEN ai_cr END),0) AS cr30 FROM orders", since, since, since, since)
+    total = tokens_cost(t["i"], t["o"], t["cw"], t["cr"])
+    ai = {"total": total, "last30": tokens_cost(t["i30"], t["o30"], t["cw30"], t["cr30"]),
+          "per_page": total / t["p"] if t["p"] else 0, "cache": cache_report(since)}
     mail = {"chosen": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected'")["n"],
             "chosen30": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"],
             "people": db.one("SELECT COUNT(DISTINCT visitor) AS n FROM interest WHERE kind='mail_selected' "

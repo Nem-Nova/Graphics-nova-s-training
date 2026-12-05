@@ -217,8 +217,14 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
             text += ("\nYour previous plan is below. The customer asked for these changes; revise the plan accordingly "
                      f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
     text += "\nCall submit_tactile_plan with the plan."
+    from app import settings
+    system = SYSTEM
+    if settings.get("prompt_cache"):
+        # The tool and instructions are identical on every call; cache them for 5 minutes (prefix order:
+        # tools, then system), so further pages within 5 minutes pay a small fraction for them.
+        system = [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}]
     body = {
-        "model": MODEL, "max_tokens": 32000, "system": SYSTEM,
+        "model": MODEL, "max_tokens": 32000, "system": system,
         "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
@@ -248,7 +254,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         return r
 
     try:
-        used = {"input_tokens": 0, "output_tokens": 0}
+        used = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0, "calls": 0}
         for attempt in range(2):
             r = post()
             if r.status_code == 400 and body["tools"][0].get("strict"):
@@ -259,7 +266,9 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                 raise RuntimeError(f"Claude API error {r.status_code}: {r.text[:1500]}")
             msg = r.json()
             for k in used:
-                used[k] += int((msg.get("usage") or {}).get(k) or 0)
+                if k != "calls":
+                    used[k] += int((msg.get("usage") or {}).get(k) or 0)
+            used["calls"] += 1
             if msg.get("stop_reason") == "max_tokens":
                 raise RuntimeError("Claude's plan was cut off (too long for one page). Try splitting the page.")
             for block in msg.get("content", []):
