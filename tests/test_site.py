@@ -1251,3 +1251,23 @@ def test_csv_formulas_neutralised_and_past_discount_dates(site):
     assert "passed" in r.headers["location"] and not db.one("SELECT code FROM discounts WHERE code='OLDONE'")
     st = client.get(f"/admin/order/{oid}/state", auth=("nem", "testpass")).json()
     assert st["working"] is False and st["messages"] >= 2
+
+
+def test_feedback_delete_one_selected_all_and_no_attention_box(site):
+    client, jobs, calls, db = site
+    for m in ("one", "two", "three", "four"):
+        client.post("/mail-interest", data={"message": f"msg {m}", "email": "a@b.org"}, headers={"origin": "https://graphics.test"})
+    ids_ = [r["id"] for r in db.all_("SELECT id FROM interest WHERE kind='mail_feedback' ORDER BY id")]
+    count = lambda: db.one("SELECT COUNT(*) n FROM interest WHERE kind='mail_feedback'")["n"]
+    fb = client.get("/admin/feedback", auth=("nem", "testpass")).text
+    assert "Delete this message" in fb and "Delete all messages" in fb and "Delete selected" in fb
+    _admin_post(client, f"/admin/feedback/{ids_[0]}/delete")
+    assert count() == 3
+    r = _admin_post(client, "/admin/feedback/bulk", bulk_action="delete", ids=[ids_[1]])
+    assert "err=" in r.headers["location"] and count() == 3
+    _admin_post(client, "/admin/feedback/bulk", bulk_action="delete", ids=[ids_[1]], confirm="1")
+    assert count() == 2
+    assert "err=" in _admin_post(client, "/admin/feedback/delete-all").headers["location"] and count() == 2
+    _admin_post(client, "/admin/feedback/delete-all", confirm="1")
+    assert count() == 0
+    assert "Needs attention" not in client.get("/admin", auth=("nem", "testpass")).text

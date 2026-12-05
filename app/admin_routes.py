@@ -141,10 +141,6 @@ def refund_paypal(pay, amount: int | None, note: str) -> tuple[str, int]:
 def overview(request: Request, msg: str = "", err: str = ""):
     since = time.time() - 30 * 86400
     counts = {r["status"]: r["n"] for r in db.all_("SELECT status, COUNT(*) AS n FROM orders GROUP BY status")}
-    attention = db.all_("SELECT * FROM orders WHERE status IN ('failed') "
-                        "OR (status='proof' AND skipped IS NOT NULL AND skipped NOT IN ('', '[]') AND partial_ok=0) "
-                        "OR (status IN ('queued','processing','revising') AND updated < ?) "
-                        "ORDER BY created DESC LIMIT 50", time.time() - 20 * 60)
     money = db.one("SELECT COALESCE(SUM(amount_cents),0) AS paid, COALESCE(SUM(refunded_cents),0) AS refunded "
                    "FROM payments WHERE status='captured'")
     money30 = db.one("SELECT COALESCE(SUM(amount_cents),0) AS paid, COALESCE(SUM(refunded_cents),0) AS refunded "
@@ -162,7 +158,7 @@ def overview(request: Request, msg: str = "", err: str = ""):
                              "AND visitor IS NOT NULL")["n"],
             "messages": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback'")["n"],
             "unread": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback' AND COALESCE(read,0)=0")["n"]}
-    return page(request, "admin.html", msg=msg, err=err, counts=counts, attention=attention, money=money,
+    return page(request, "admin.html", msg=msg, err=err, counts=counts, money=money,
                 money30=money30, ai=ai, mail=mail, relay=mailer.relay_status(), cost_url=COST_URL, usage_url=USAGE_URL,
                 recent=db.all_("SELECT * FROM orders ORDER BY created DESC LIMIT 10"),
                 log=db.all_("SELECT * FROM admin_log ORDER BY created DESC LIMIT 15"),
@@ -878,8 +874,10 @@ async def feedback_bulk(request: Request):
     form = await request.form()
     action, f = form.get("bulk_action", ""), {k: form.get(k, "") for k in FEEDBACK_FILTERS}
     url = "/admin/feedback" + (f"?{_qs(f)}" if _qs(f) else "")
-    if action not in ("read", "unread"):
-        return back(url, err="Choose mark read or mark unread.")
+    if action not in ("read", "unread", "delete"):
+        return back(url, err="Choose mark read, mark unread or delete.")
+    if action == "delete" and not form.get("confirm"):
+        return back(url, err="Tick \"Yes, delete for good\" first, then press Delete selected.")
     if form.get("all_listed"):
         sql, args = feedback_query(f)
         ids = [x["id"] for x in db.all_(sql + " LIMIT 500", *args)]
@@ -887,9 +885,33 @@ async def feedback_bulk(request: Request):
         ids = [int(i) for i in form.getlist("ids") if str(i).isdigit()]
     if not ids:
         return back(url, err="Select at least one message, or tick \"every message listed\".")
+    if action == "delete":
+        db.conn().executemany("DELETE FROM interest WHERE id=? AND kind='mail_feedback'", [(i,) for i in ids])
+        admin_log("feedback", "", f"deleted {len(ids)} mailed-copy message(s)")
+        return back(url, f"Deleted {len(ids)} message(s).")
     db.conn().executemany("UPDATE interest SET read=? WHERE id=? AND kind='mail_feedback'",
                           [(1 if action == "read" else 0, i) for i in ids])
     return back(url, f"Marked {len(ids)} message(s) {action}.")
+
+
+@router.post("/feedback/{fid}/delete")
+async def feedback_delete(request: Request, fid: int):
+    form = await request.form()
+    f = {k: form.get(k, "") for k in FEEDBACK_FILTERS}
+    url = "/admin/feedback" + (f"?{_qs(f)}" if _qs(f) else "")
+    db.run("DELETE FROM interest WHERE id=? AND kind='mail_feedback'", fid)
+    admin_log("feedback", str(fid), "deleted a mailed-copy message")
+    return back(url, "Message deleted.")
+
+
+@router.post("/feedback/delete-all")
+def feedback_delete_all(confirm: str = Form("")):
+    if not confirm:
+        return back("/admin/feedback", err="Tick \"Yes, delete every message for good\" first.")
+    n = db.one("SELECT COUNT(*) n FROM interest WHERE kind='mail_feedback'")["n"]
+    db.run("DELETE FROM interest WHERE kind='mail_feedback'")
+    admin_log("feedback", "", f"deleted all {n} mailed-copy message(s)")
+    return back("/admin/feedback", f"Deleted all {n} message(s).")
 
 
 @router.post("/feedback/{fid}/read")

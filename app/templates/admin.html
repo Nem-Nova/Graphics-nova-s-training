@@ -5,11 +5,6 @@
 {% if msg and msg.startswith('pack_created:') %}{% set msg = 'Pack created: ' ~ msg.split(':',1)[1] %}{% endif %}
 {% include "_admin_nav.html" %}
 
-<h2>Needs attention</h2>
-{% if attention %}
-<ul>{% for o in attention %}<li><a href="/admin/order/{{ o.id }}">Order {{ o.id }}</a>: {{ o.status }}{% if o.status == 'proof' %}, waiting for the customer to decide about skipped pages{% elif o.status in ('queued','processing','revising') %}, stuck for over 20 minutes{% endif %}, {{ o.email or 'no email' }}</li>{% endfor %}</ul>
-{% else %}<p>Nothing needs attention.</p>{% endif %}
-
 <h2>Money</h2>
 <ul>
   <li>PayPal payments received: {{ dollars(money.paid) }} all time, {{ dollars(money30.paid) }} in the last 30 days.</li>

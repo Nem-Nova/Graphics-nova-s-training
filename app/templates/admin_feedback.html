@@ -5,6 +5,10 @@
 {% include "_admin_nav.html" %}
 <p>Messages from the "Mail me printed copies" form. Each one is also emailed to info@novastraining.com when it arrives.</p>
 <form method="post" action="/admin/feedback/read-all"><button type="submit">Mark all messages read</button></form>
+<form method="post" action="/admin/feedback/delete-all">
+  <div class="choice"><input type="checkbox" id="del-all-ok" name="confirm" value="1"><label for="del-all-ok">Yes, delete every message for good</label></div>
+  <button type="submit">Delete all messages</button>
+</form>
 <h2>Filter</h2>
 <form method="get" action="/admin/feedback" class="filters">
   <label for="f-show">Show</label>
@@ -22,16 +26,19 @@
 <form method="post" action="/admin/feedback/bulk">
   {% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   <fieldset>
-    <legend>Mark messages</legend>
+    <legend>Mark or delete messages</legend>
     <div class="choice"><input type="checkbox" id="b-all" name="all_listed" value="1"><label for="b-all">Use every message listed ({{ rows|length }}), instead of the ones I tick</label></div>
     <button type="submit" name="bulk_action" value="read">Mark selected read</button>
     <button type="submit" name="bulk_action" value="unread">Mark selected unread</button>
+    <div class="choice"><input type="checkbox" id="b-del-ok" name="confirm" value="1"><label for="b-del-ok">Yes, delete for good (needed for Delete selected)</label></div>
+    <button type="submit" name="bulk_action" value="delete">Delete selected</button>
   </fieldset>
   {% for x in rows %}
   <h3>{{ 'New: ' if not x.read }}{{ x.created|datefmt }}, {{ x.email or 'no email given' }}</h3>
   <div class="choice"><input type="checkbox" id="sel-{{ x.id }}" name="ids" value="{{ x.id }}"><label for="sel-{{ x.id }}">Select this message</label></div>
   <blockquote>{% for line in (x.message or '(no message)').split('\n') %}{{ line }}<br>{% endfor %}</blockquote>
   {% if x.email %}<p><a href="{{ reply(x) }}">Reply to {{ x.email }}</a></p>{% endif %}
+  <p><button type="submit" formaction="/admin/feedback/{{ x.id }}/delete">Delete this message<span class="vh"> from {{ x.created|datefmt }}</span></button></p>
   {% endfor %}
 </form>
 {% else %}<p>No messages match.</p>{% endif %}
