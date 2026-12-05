@@ -232,6 +232,7 @@ def figure_bbox(fig):
     return a.min(0), a.max(0)
 
 
+MIN_SEGMENT = {"chemistry": 14.0, "circuit": 16.0}   # mm: typical bond / wire length at least this
 MIN_DETAIL_GAP = 4.0     # mm between separate lines, so they read as separate (BANA 2.11: at least 1/8 inch)
 
 
@@ -281,6 +282,16 @@ def target_long_side(fig):
         base = float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
     else:
         base = float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
+    if fig.get("graph_type") in MIN_SEGMENT:
+        # Chemistry bonds and circuit wires must be long enough to fit a braille symbol or label beside each
+        # end (element symbols at atoms, component names along wires).
+        segs = [np.linalg.norm(np.subtract(b, a)) for sh in fig["shapes"] if sh["kind"] in ("line", "polyline", "arrow")
+                for a, b in zip(sh.get("points", [])[:-1], sh.get("points", [])[1:])]
+        segs = [x for x in segs if x > 0]
+        if segs:
+            (mx, my), (Mx, My) = figure_bbox(fig)
+            med = float(np.median(segs))
+            base = max(base, min(MIN_SEGMENT[fig["graph_type"]] / med * max(Mx - mx, My - my, 1), 186.0))
     gap = _detail_gap(fig)
     if gap:
         (mx, my), (Mx, My) = figure_bbox(fig)

@@ -141,6 +141,7 @@ Graphs and number lines (BANA Unit 6):
 - Nets: outer edges solid, fold lines dashed.
 
 Chemistry (BANA Chemical Notation Using the Nemeth Braille Code, 2023, Section 10):
+- Each separate molecule, and each side of a reaction, is its own figure item (in reading order, with "+" or the arrow as text between them), so each can be drawn large enough for its element symbols.
 - Structural formulas: draw every bond as a line at the printed angle; element symbols as labels at the atoms (an atom with no symbol in print is just a vertex). Double and triple bonds as 2 or 3 parallel lines about 3 mm apart; dashed bonds style "dashed"; wedge bonds as a filled narrow triangle (polygon, filled true).
 - Ring structures: draw the ring; an inner circle (aromatic) as a dashed or solid ellipse inside; put labels and numbers OUTSIDE the ring.
 - Reaction and chemical arrows: arrowhead "open". Curved electron-pushing arrows keep their curve (polyline). Lead lines are not arrows.
@@ -150,7 +151,7 @@ Chemistry (BANA Chemical Notation Using the Nemeth Braille Code, 2023, Section 1
 
 Physics:
 - Vectors and forces: arrows (solid head) starting where the force acts; label each at its tip side (F, mg, N, 5 N). Free-body diagrams: the object as a simple box or point symbol, forces as arrows out of its center, no scenery.
-- Circuits (graph_type circuit): wires as straight horizontal and vertical lines meeting at right angles; components simplified and large, with at least 6 mm between their parts; a battery as one long and one short plate with "+" and "−" labels; a resistor as a zigzag polyline; a switch as an open gap with a hinged line; a bulb as a circle with an X; junctions where three or more wires meet as point symbols (open_circle); label every component with its name or value (R1, 9 V, lamp).
+- Circuits (graph_type circuit): a schematic with more than about 8 components is split into figure items by stage (e.g. "power supply", "amplifier"), each drawn large; wires as straight horizontal and vertical lines meeting at right angles; components simplified and large, with at least 6 mm between their parts; a battery as one long and one short plate with "+" and "−" labels; a resistor as a zigzag polyline; a switch as an open gap with a hinged line; a bulb as a circle with an X; junctions where three or more wires meet as point symbols (open_circle); label every component with its name or value (R1, 9 V, lamp).
 - Rays (optics), waves, field lines: rays and waves as lines with direction arrows; where several rays meet (a focal point), put each ray's arrowhead partway along it (split the ray into an arrow and a line), never all at the meeting point; mirrors and lenses as simple outlines; keep angles as printed.
 - Inclined planes, pulleys, levers: simple outlines, the angle marked and labelled.
 
