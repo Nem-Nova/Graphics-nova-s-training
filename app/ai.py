@@ -12,6 +12,11 @@ MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
 MAX_SIDE = 1568
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}   # long edge we send; coordinates are in this image's pixels
 
+GRAPH_TYPES = ["none", "number_line", "coordinate_plane", "line_graph", "bar_graph", "histogram", "scatter_plot",
+               "circle_graph", "box_plot", "line_plot", "pictograph", "clock", "spinner", "thermometer", "ruler",
+               "protractor", "geometry", "three_d", "net", "venn", "map", "chemistry", "circuit", "physics",
+               "biology", "flow_chart", "timeline", "table", "other"]
+
 SEGMENTS = {
     "type": "array",
     "description": "Text in reading order. Use {text} for words and {mathml, text} for any math "
@@ -32,7 +37,7 @@ SCENE_TOOL = {
             "status": {"type": "string", "enum": ["ok", "simplified", "not_workable"]},
             "status_reason": {"type": "string", "description": "What was simplified or why it cannot be made tactile. Written to the customer."},
             "title": {"type": "string", "description": "Short title (the worksheet or picture title)."},
-            "description": {"type": "string", "description": "Plain-language description of what the tactile version shows, for the customer's proof (2-5 sentences)."},
+            "description": {"type": "string", "description": "Plain-language description of what the tactile version shows, for the customer's proof (2-5 sentences). Present tense, objective, general first then details, the page's own terms; for graphs say the graph type, axes and their ranges, and the data. Never give away an answer to a question on the page."},
             "items": {"type": "array", "description": "Everything to keep, in reading order.", "items": {
                 "type": "object", "required": ["type"],
                 "properties": {
@@ -40,12 +45,21 @@ SCENE_TOOL = {
                     "segments": SEGMENTS,
                     "number": {"type": "string", "description": "Problem/figure number exactly as printed, e.g. '3)'."},
                     "kind": {"type": "string", "enum": ["diagram", "artwork"], "description": "artwork = a child's or hand-made drawing or painting."},
+                    "graph_type": {"type": "string", "enum": GRAPH_TYPES,
+                                   "description": "What kind of figure this is; it decides braille rules such as the numeric indicator."},
+                    "measure": {"type": "boolean", "description": "True only if the reader must measure this drawing with a ruler or protractor."},
                     "shapes": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
-                        "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse"]},
-                        "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip. Empty only for an ellipse."},
+                        "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse", "point"]},
+                        "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip. Empty for an ellipse or point."},
                         "center": POINT, "radius": POINT,
-                        "weight": {"type": "string", "enum": ["main", "detail"]},
-                        "dashed": {"type": "boolean"}, "filled": {"type": "boolean"},
+                        "weight": {"type": "string", "enum": ["bold", "main", "detail", "grid"],
+                                   "description": "bold = plotted data lines (strongest); main = outlines, axes; detail = inner/secondary lines, tick marks; grid = grid lines (weakest)."},
+                        "style": {"type": "string", "enum": ["solid", "dashed", "dotted"]},
+                        "filled": {"type": "boolean"},
+                        "arrowhead": {"type": "string", "enum": ["solid", "open"], "description": "Arrows only. open for chemical arrows."},
+                        "arrow_ends": {"type": "string", "enum": ["end", "both"], "description": "Arrows only. both = arrowheads at both ends (axes, number lines that print them)."},
+                        "symbol": {"type": "string", "enum": ["filled_circle", "open_circle", "square", "triangle"], "description": "Point symbols only."},
+                        "meaning": {"type": "string", "description": "For a line style or point symbol that stands for something (e.g. 'boys', 'hidden edge', 'river', 'city'), 1-4 words for the key. Empty otherwise."},
                         "texture": {"type": "string", "enum": ["none", "solid", "dots", "horizontal", "vertical",
                                                                 "diagonal", "diagonal_wide", "grid"],
                                     "description": "Area texture for a polygon or ellipse; 'none' for outline only."},
@@ -93,7 +107,57 @@ Principles:
 - Never translate. Copy every word in the language it is printed in, even when it is not English (a Spanish or French worksheet stays Spanish or French; Cyrillic, Chinese or Arabic text stays in that script). Translate only if the customer's purpose asks for a translation, and then say "Translated from <language>." in status_reason.
 - Every field must be present: use "" or [] for fields that don't apply (e.g. points [] for an ellipse, center/radius [] otherwise, mathml "" for plain words). Every line, polyline, polygon and arrow MUST have its points.
 - Never draw the edge of the paper, the table or background behind it, tape, shadows, or a frame the artist didn't draw.
-- Coordinate grids: draw the frame and both axes as "main"; draw gridlines as "detail", and leave them out if the grid is denser than 1 line per 15 mm at full page width. Put axis number labels OUTSIDE the grid, along the bottom and left edges (every second number if crowded), never between gridlines. Label plotted points next to the point.
+- Set graph_type for every figure. Set measure true only when the reader must measure the drawing itself with a ruler or protractor.
+- Tests and quizzes: keep every answer choice and distractor exactly; never simplify away something a question asks about. If describing a picture would give away an answer, the tactile graphic must show it instead.
+
+Line strength, line styles and point symbols (BANA Guidelines and Standards for Tactile Graphics, 2022):
+- The most important lines are the strongest. weight "bold" = plotted data lines and the main path being studied; "main" = outlines, shape edges, axes; "detail" = inner or secondary lines, tick marks, dividing lines; "grid" = grid lines (always the weakest).
+- Line styles: solid, dashed, dotted. Keep a print line style whenever it means something (hidden edges, fold lines, boundaries, a second data set, an asymptote, a boundary line of an inequality that is not included). At most 5 different line styles in one figure (3 for young children). Give "meaning" for a style the reader must tell apart (e.g. "girls", "hidden edge", "river"); it goes in the key.
+- Point symbols (kind "point", with center): use for plotted points, cities, data points, open and closed dots on number lines, junctions. Use symbol filled_circle by default; open_circle for "not included" endpoints and hollow dots; square and triangle to tell data sets apart. At most 5 kinds. Give "meaning" when the symbol stands for something to put in the key.
+- Arrows: kind "arrow", tip last. arrow_ends "both" only when print shows arrowheads at both ends. arrowhead "open" for chemical arrows; "solid" otherwise.
+- Minimum sizes at full page width (about 190 mm): lines at least 12 mm long; areas at least 6 mm square; nothing important closer than 3 mm to anything else. Enlarge or simplify rather than cram.
+- Labels: use full words whenever they can fit; the renderer places them 3-6 mm away or on a straight lead line, and keys them only as a last resort. Anchor each label ON the thing it names.
+- 3-D pictures: show a 2-D view (front, side, top or cross-section) unless depth is the point; say which view in the title (e.g. "Cross-section of skin"). When 3-D is the point (a prism, a cube), draw visible edges solid and hidden edges dashed.
+
+Graphs and number lines (BANA Unit 6):
+- Coordinate plane (graph_type coordinate_plane, any graph with negative values on its axes): frame or axes "main" with arrow_ends "both" if print shows arrows; gridlines "grid", left out if closer than 10 mm apart at full page width (keep every 2nd one instead); x-axis label "x" at the right end of the x-axis, "y" at the top of the y-axis; axis numbers along the axes, beside each tick or grid line, every second number if crowded; label the origin only if print does; plotted points as point symbols with their letter labels above and left of the point; plotted lines and curves "bold".
+- Line graphs, bar graphs, histograms (one quadrant): axes "main", grid lines "grid" (add grid lines across the bars or under the points if print has only tick marks and the reader must read values); plotted lines "bold" and each line a different style with a "meaning" from the legend; keep bar orientation as printed; label every bar; axis titles as labels near the axes; value labels beside their tick marks.
+- Scatter plots: show every point in its exact place (same count, same pattern); no grid unless print has one.
+- Circle graphs (pie charts): outer circle "main", dividing lines "detail" from the center; labels or percentages outside the circle next to their slice; texture slices only if the print tells them apart by shading with no labels.
+- Number lines (graph_type number_line): the line "main" with arrow_ends "both" if print shows arrows; tick marks as short "detail" lines crossing the line (about 12 mm long in total, about 6 mm each side); keep equal spacing exactly; numbers BELOW the line under their ticks; open or filled points (open_circle / filled_circle) exactly as printed; a highlighted solution set as a "bold" line segment on top of the number line; point letters ABOVE the line.
+- Line plots (dot plots): stack point symbols above the number line in exact counts.
+- Box-and-whisker plots: box and whiskers above the number line, as lines.
+- Clocks: circle "main"; hour ticks as "detail" lines crossing the circle; numbers outside the circle; hour hand shorter, style dotted or dashed, with an arrowhead; minute hand longer, solid, no arrowhead; minute ticks only if the task needs minutes.
+- Spinners: circle "main", dividing lines "detail", pointer as an arrow from the center (no tail); labels outside the circle.
+- Thermometers: tube at least 10 mm wide; tick marks on the left side only, longer for major marks; numbers left of the ticks; other labels on the right; show only the range needed.
+- Rulers and protractors: longer ticks for whole units; numbers beside their ticks.
+- Measurement lines in print (a line with end bars showing a length): label the side directly with its length when the label fits right beside it; otherwise keep the measurement line dashed with short end bars and no arrowheads.
+- Venn diagrams: each circle its own line style (solid, dashed, dotted); labels centred in their regions; keep the outer rectangle if printed.
+- Nets: outer edges solid, fold lines dashed.
+
+Chemistry (BANA Chemical Notation Using the Nemeth Braille Code, 2023, Section 10):
+- Structural formulas: draw every bond as a line at the printed angle; element symbols as labels at the atoms (an atom with no symbol in print is just a vertex). Double and triple bonds as 2 or 3 parallel lines about 3 mm apart; dashed bonds style "dashed"; wedge bonds as a filled narrow triangle (polygon, filled true).
+- Ring structures: draw the ring; an inner circle (aromatic) as a dashed or solid ellipse inside; put labels and numbers OUTSIDE the ring.
+- Reaction and chemical arrows: arrowhead "open". Curved electron-pushing arrows keep their curve (polyline). Lead lines are not arrows.
+- Lewis dot structures: do not draw electron dots as dots; write the structure as text (mathml) and say so in status_reason, or label lone pairs in words.
+- Ball-and-stick and space-filling models: atoms as circles, at most 5 textures for elements, with texture_meaning = element name.
+- Element boxes from the periodic table: a rectangle with its symbol, number, name and mass as labels inside.
+
+Physics:
+- Vectors and forces: arrows (solid head) starting where the force acts; label each at its tip side (F, mg, N, 5 N). Free-body diagrams: the object as a simple box or point symbol, forces as arrows out of its center, no scenery.
+- Circuits (graph_type circuit): wires as straight horizontal and vertical lines meeting at right angles; components simplified and large, with at least 6 mm between their parts; a battery as one long and one short plate with "+" and "−" labels; a resistor as a zigzag polyline; a switch as an open gap with a hinged line; a bulb as a circle with an X; junctions where three or more wires meet as point symbols (open_circle); label every component with its name or value (R1, 9 V, lamp).
+- Rays (optics), waves, field lines: rays and waves as lines with direction arrows; mirrors and lenses as simple outlines; keep angles as printed.
+- Inclined planes, pulleys, levers: simple outlines, the angle marked and labelled.
+
+Biology and earth science:
+- Prefer a cross-section or one clear view; layers as areas with different textures (at most 5) and labels; keep organs and parts in their real positions; flows and cycles (blood, water, food webs) as arrows.
+- Separate a very busy diagram's purpose-critical part rather than shrinking everything.
+
+Maps (BANA Units 7 and 8):
+- Keep outlines of land and water; texture water only if land/water matters, and then keep water smooth and land textured or the reverse consistently; a north arrow with "N" if print has one; a scale bar only if the reader must measure; roads and rivers as different line styles with "meaning"; cities as point symbols; label states and countries with full names when they fit (the renderer keys the rest).
+
+Young children (kindergarten to grade 3, or a purpose that says so) and early learners:
+- At most 3 textures, 3 line styles and 3 point symbols. Simple strong 2-D shapes, filled solid where possible; objects to count as simple identical shapes, never letters; full-word labels; no 3-D.
 
 Area textures (BANA Guidelines and Standards for Tactile Graphics):
 - Use an area texture wherever the print uses shading, color or a fill to MEAN something: the shaded part of a fraction model or circle, bars or slices that a legend tells apart, regions on a map by category, the land vs. water when that matters. Decorative shading gets no texture.
@@ -229,7 +293,8 @@ def _unstring(v, depth=0):
     return v
 
 
-SHAPE_KINDS = ("line", "polyline", "polygon", "arrow", "ellipse")
+SHAPE_KINDS = ("line", "polyline", "polygon", "arrow", "ellipse", "point")
+POINT_SYMBOLS = ("filled_circle", "open_circle", "square", "triangle")
 TEXTURES = ("solid", "dots", "horizontal", "vertical", "diagonal", "diagonal_wide", "grid")
 
 
@@ -310,8 +375,26 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
         for sh in (it.get("shapes") if isinstance(it.get("shapes"), list) else [])[:3000]:
             if not isinstance(sh, dict) or sh.get("kind") not in SHAPE_KINDS:
                 continue
-            out = {"kind": sh["kind"], "weight": "detail" if sh.get("weight") == "detail" else "main",
-                   "dashed": sh.get("dashed") is True, "filled": sh.get("filled") is True}
+            style = sh.get("style") if sh.get("style") in ("solid", "dashed", "dotted") else \
+                ("dashed" if sh.get("dashed") is True else "solid")
+            out = {"kind": sh["kind"], "weight": sh.get("weight") if sh.get("weight") in ("bold", "main", "detail", "grid")
+                   else "main", "style": style, "filled": sh.get("filled") is True}
+            meaning = _str(sh.get("meaning"), 60)
+            if meaning:
+                out["meaning"] = meaning
+            if sh["kind"] == "arrow":
+                out["arrowhead"] = "open" if sh.get("arrowhead") == "open" else "solid"
+                out["arrow_ends"] = "both" if sh.get("arrow_ends") == "both" else "end"
+            if sh["kind"] == "point":
+                c = pt(sh.get("center"))
+                if c is None:
+                    ps = sh.get("points") if isinstance(sh.get("points"), list) else []
+                    c = pt(ps[0]) if ps else None
+                if c is None:
+                    continue
+                out.update(center=c, symbol=sh.get("symbol") if sh.get("symbol") in POINT_SYMBOLS else "filled_circle")
+                shapes.append(out)
+                continue
             if sh["kind"] == "ellipse":
                 c = pt(sh.get("center"))
                 r = sh.get("radius")
@@ -362,8 +445,22 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
             c = pt(r.get("corner")) if isinstance(r, dict) else None
             if c is not None:
                 ras.append({"corner": c})
+        # BANA 3.2.2 / 11.4.2: at most 5 line styles and 5 point symbols that carry meaning (3 for artwork)
+        for key, name in ((lambda sh: (sh["weight"], sh["style"]), "line"), (lambda sh: sh.get("symbol"), "point")):
+            seen = []
+            for sh in shapes:
+                if not sh.get("meaning") or (name == "point") != (sh["kind"] == "point"):
+                    continue
+                k = key(sh)
+                if k not in seen:
+                    if len(seen) >= cap:
+                        sh.pop("meaning", None)
+                        continue
+                    seen.append(k)
+        gt = it.get("graph_type") if it.get("graph_type") in GRAPH_TYPES else "none"
         items.append({"type": "figure", "number": _str(it.get("number"), 80) or None, "shapes": shapes,
-                      "kind": kind, "labels": labels, "right_angles": ras})
+                      "kind": kind, "labels": labels, "right_angles": ras, "graph_type": gt,
+                      "measure": it.get("measure") is True})
     status = scene.get("status") if scene.get("status") in ("ok", "simplified", "not_workable") else "ok"
     return {"status": status, "status_reason": _str(scene.get("status_reason"), 1000),
             "title": _str(scene.get("title"), 120), "description": _str(scene.get("description"), 4000),

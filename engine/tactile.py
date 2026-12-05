@@ -18,6 +18,78 @@ CELL_PITCH = 6.22     # cell-to-cell
 LINE_PITCH = 10.16    # line-to-line
 DOT_DIAM = 1.45 * 0.80  # reduced 20% because swell paper spreads dots
 CLEAR = 3.2           # min clearance between braille and lines (~1/8 in)
+# BANA Guidelines and Standards for Tactile Graphics, 2022
+NEAR_GAPS = (4.6, 5.3, 6.0, 7.0)       # label beside its component: 3-6 mm (3.4.3.12); 4.6 is the closest
+                                       # our 3.2 mm braille-to-ink clearance allows next to a 1.5 mm line
+LEAD_PREFERRED = (20, 24, 28, 33, 37)  # lead lines 3/4 to 1 1/2 inch (3.4.3.5)
+LEAD_OTHER = (14, 17, 44, 52, 60)      # shorter or longer only when the preferred lengths don't fit
+LEADER_W = 0.7                         # lead lines are the least significant lines (3.4.3.5)
+LETTER_DOTS = {c: m for c, m in zip("abcdefghijklmnopqrstuvwxyz",
+                                    [1, 3, 9, 25, 17, 11, 27, 19, 10, 26, 5, 7, 13, 29, 21, 15, 31, 23, 14, 30,
+                                     37, 39, 58, 45, 61, 53])}
+NUM_IND = 60          # dots 3456
+
+
+def key_cells(sym):
+    """Cells for a key symbol: plain letters (no grade 1 indicator, BANA 5.8.1.3) or # + digits."""
+    if sym.startswith("#"):
+        return [NUM_IND] + [LETTER_DOTS["jabcdefghi"[int(d)]] for d in sym[1:]]
+    return [LETTER_DOTS[c] for c in sym]
+
+
+def _key_ok(sym, used):
+    """BANA 5.8.1.2: one letter must use dot 3 or 6; avoid aa, ac, cc, ca (top-row only)."""
+    return (len(sym) == 2 and sym not in used and sym not in ("aa", "ac", "cc", "ca")
+            and any(LETTER_DOTS[c] & 0b100100 for c in sym))
+
+
+def make_key(name, used):
+    """A 2-letter key that starts with the item's first letter (BANA 5.8.1.1, 7.3.9); a numeric key if
+    the item has no English letters."""
+    import re, unicodedata
+    plain = unicodedata.normalize("NFKD", name.lower())
+    words = re.findall(r"[a-z]+", "".join(ch for ch in plain if not unicodedata.combining(ch)))
+    if words:
+        first, rest = words[0][0], "".join(words)[1:]
+        cands = []
+        if len(words) > 1:
+            cands.append(first + words[1][0])
+        cands += [first + c for c in rest]
+        cands += [first + c for c in "lmnoprstuvwxyzkq"]
+        cands += [a + b for a in "".join(words) for b in "lmnoprstuvwxyz"]
+        for c in cands:
+            if _key_ok(c, used):
+                return c
+    n = 1
+    while f"#{n}" in used:
+        n += 1
+    return f"#{n}"
+
+
+def _key_sort(sym):
+    return (1, int(sym[1:])) if sym.startswith("#") else (0, sym)
+
+
+POINT_SIZE = {"small": 4.0, "large": 6.0}   # BANA 3.4.3.11: 1/4 inch when several symbols must be told apart
+
+
+def draw_point(page, cx, cy, symbol, size, halo=True):
+    """A point symbol (BANA 3.1.3) centred on (cx, cy): filled_circle, open_circle, square, triangle.
+    halo: blank 3 mm around it, cutting any line it sits on (BANA 6.6.2.2, 6.11.1.4)."""
+    r = size / 2
+    if halo:
+        page.add(ellipse_pts(cx, cy, r + 3.0, r + 3.0, 32), -1.0, closed=True, fill=True)
+    if symbol == "open_circle":
+        page.add(ellipse_pts(cx, cy, r - 0.5, r - 0.5, 32), 1.0, closed=True)
+    elif symbol == "square":
+        page.add([(cx-r*0.9, cy-r*0.9), (cx+r*0.9, cy-r*0.9), (cx+r*0.9, cy+r*0.9), (cx-r*0.9, cy+r*0.9)],
+                 0.6, closed=True, fill=True)
+    elif symbol == "triangle":
+        page.add([(cx, cy-r*1.05), (cx+r*1.05, cy+r*0.75), (cx-r*1.05, cy+r*0.75)], 0.6, closed=True, fill=True)
+    else:
+        page.add(ellipse_pts(cx, cy, r, r, 32), 0.6, closed=True, fill=True)
+    # keep labels and lines 3 mm away (the registered outline already carries the braille clearance)
+    cv2.circle(page.grid, (int(cx*page.RES), int(cy*page.RES)), int(r*page.RES), 255, -1)
 
 BRL_ASCII = " A1B'K2L@CIF/MSP\"E3H9O6R^DJG>NTQ,*5<-U8V.%[$+X!&;:4\\0Z7(_?W]#Y)="
 
@@ -48,7 +120,13 @@ class Page:
         self.texture_idx = set()   # indexes of strokes that belong to area textures
         self.tkey = []      # area textures to explain in the key: (texture name, braille cells)
         self.key_at_top = False
-        self.key = []
+        self.key = []        # (key symbol, explanation cells): alphabetic/numeric key
+        self.lkey = []       # (width, dash, explanation cells): line styles
+        self.pkey = []       # (symbol, size, explanation cells): point symbols
+        self.key_title = None  # cells for "Key:" (with transcriber's note indicators where the code has them)
+        self.key_close = None  # closing transcriber's note indicator, after the last key entry
+        self.key_y = None      # where the key goes when placed before the graphic
+        self.keygen = None     # name -> key symbol (set by the layout; BANA 5.8 two-letter keys)
         self.leaders = set()
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
         self.title = title
@@ -64,6 +142,8 @@ class Page:
 
     def add(self, pts, width=1.5, closed=False, fill=False, dash=None):
         self.strokes.append((pts, width, closed, fill, dash))
+        if width < 0:                      # an eraser: white fill, not ink
+            return
         p = self._px(pts)
         if fill:
             cv2.fillPoly(self.grid, [p], 255)
@@ -118,68 +198,78 @@ class Page:
         x1, y1 = int((x+w)*self.RES+c), int((y+h)*self.RES+c)
         return not self.grid[max(y0,0):y1, max(x0,0):x1].any()
 
-    def label(self, text, ax, ay, leader=True):
-        """Place a braille label near anchor (ax,ay); leader line to anchor.
-        text may be a string or a ready list of braille cells."""
-        cells = self._cells(text)
+    @staticmethod
+    def _extent(w, h, dx, dy):
+        """Half-size of a w x h box along direction (dx, dy)."""
+        return abs(dx) * w / 2 + abs(dy) * h / 2
+
+    def _try_near(self, cells, ax, ay, gaps):
+        """Label right beside its component, no lead line (BANA 3.4.3.12: 3 to 6 mm away)."""
         w, h = braille_size(cells)
-        for dist in (8, 12, 16, 22, 30, 40, 55, 70):
-            for ang in range(0, 360, 20):
-                cx = ax + dist*math.cos(math.radians(ang))
-                cy = ay + dist*math.sin(math.radians(ang))
+        for gap in gaps:
+            for ang in range(0, 360, 15):
+                dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+                e = self._extent(w, h, dx, dy) + gap
+                x, y = ax + dx*e - w/2, ay + dy*e - h/2
+                if self.box_clear(x, y, w, h):
+                    self.place_text(cells, x, y)
+                    return True
+        return False
+
+    def _try_leader(self, cells, ax, ay, lengths, allow_cross=False):
+        """Label further out, joined by a straight lead line that touches the component and stops
+        3 mm short of the braille (BANA 3.4.3.5, 3.4.3.6)."""
+        w, h = braille_size(cells)
+        for L in lengths:
+            for ang in range(0, 360, 10):
+                dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+                e = self._extent(w, h, dx, dy)
+                cx, cy = ax + dx*(L + 3 + e), ay + dy*(L + 3 + e)
                 x, y = cx - w/2, cy - h/2
                 if not self.box_clear(x, y, w, h):
                     continue
-                # leader from box edge toward anchor must not cross other lines
-                ex, ey = min(max(ax, x), x+w), min(max(ay, y), y+h)
+                ex, ey = min(max(ax, x), x+w), min(max(ay, y), y+h)       # box edge nearest the anchor
                 vx, vy = ax-ex, ay-ey
-                L = math.hypot(vx, vy)
-                if leader and L > CLEAR+1:
-                    sx, sy = ex + vx/L*CLEAR*1.0, ey + vy/L*CLEAR*1.0
-                    tx, ty = ax - vx/L*1.5, ay - vy/L*1.5
-                    if self._segment_hits((sx, sy), (tx, ty), ignore=(ax, ay)):
-                        continue
-                    self.place_text(cells, x, y)
-                    self.add([(sx, sy), (tx, ty)], width=0.8)
-                    self.leaders.add(len(self.strokes)-1)
-                else:
-                    self.place_text(cells, x, y)
+                D = math.hypot(vx, vy)
+                if D < CLEAR + 4:
+                    continue
+                sx, sy = ex + vx/D*CLEAR, ey + vy/D*CLEAR
+                if not allow_cross and self._segment_hits((sx, sy), (ax, ay), ignore=(ax, ay)):
+                    continue
+                self.place_text(cells, x, y)
+                self.add([(sx, sy), (ax, ay)], width=LEADER_W)
+                self.leaders.add(len(self.strokes)-1)
                 return True
-        # fallback: key letter near the anchor, full text listed in the key
-        k = len(self.key)
-        abc = "abcdefghijklmnopqrstuvwxyz"
-        letter = abc[k] if k < 26 else abc[k // 26 - 1] + abc[k % 26]     # a..z, then aa, ab, ...
-        kcells = self.tr(letter)                 # a lone letter gets a grade 1 indicator
-        kw, kh = braille_size(kcells)
-        for dist in (5, 7, 9, 12, 15, 19):       # right next to the anchor, no leader needed
-            for ang in range(0, 360, 15):
-                x = ax + dist*math.cos(math.radians(ang)) - kw/2
-                y = ay + dist*math.sin(math.radians(ang)) - kh/2
-                if self.box_clear(x, y, kw, kh):
-                    self.key.append((letter, cells))
-                    self.place_text(letter, x, y); return False
-        # further out on a leader line; last resort, a leader that crosses other lines (better than
-        # dropping the label: a missing label is missing information)
-        for allow_cross in (False, True):
-            for dist in (24, 30, 38, 48, 60, 75, 90):
-                for ang in range(0, 360, 10):
-                    x = ax + dist*math.cos(math.radians(ang)) - kw/2
-                    y = ay + dist*math.sin(math.radians(ang)) - kh/2
-                    if not self.box_clear(x, y, kw, kh):
-                        continue
-                    ex, ey = min(max(ax, x), x+kw), min(max(ay, y), y+kh)
-                    vx, vy = ax-ex, ay-ey
-                    L = math.hypot(vx, vy)
-                    sx, sy = ex + vx/L*CLEAR, ey + vy/L*CLEAR
-                    tx, ty = ax - vx/L*1.5, ay - vy/L*1.5
-                    if not allow_cross and self._segment_hits((sx, sy), (tx, ty), ignore=(ax, ay)):
-                        continue
-                    self.key.append((letter, cells))
-                    self.place_text(letter, x, y)
-                    self.add([(sx, sy), (tx, ty)], width=0.8)
-                    self.leaders.add(len(self.strokes)-1)
-                    return False
+        return False
+
+    def label(self, text, ax, ay, leader=True, name=None):
+        """Place a braille label for the component at (ax, ay). Order of preference (BANA 5.10.2, 2.17):
+        the full label beside it; the full label on a lead line; a 2-letter key beside it; a key on a lead
+        line. Returns True when the full label was placed, False when it was keyed."""
+        cells = self._cells(text)
+        if self._try_near(cells, ax, ay, NEAR_GAPS):
+            return True
+        if leader and (self._try_leader(cells, ax, ay, LEAD_PREFERRED) or
+                       self._try_leader(cells, ax, ay, LEAD_OTHER)):
+            return True
+        sym, kcells = self.key_symbol(name, cells)
+        entry = (sym, cells)
+        if self._try_near(kcells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or \
+                self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER) or \
+                self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True):
+            if entry not in self.key:
+                self.key.append(entry)
+            return False
         raise RuntimeError("no room for a label - needs human review")
+
+    def key_symbol(self, name, cells):
+        """BANA 5.8: a 2-letter key (same item, same key), or a numeric key for text with no letters."""
+        for sym, expl in self.key:
+            if expl == cells:
+                return sym, key_cells(sym)
+        used = {sym for sym, _ in self.key}
+        sym = (self.keygen or make_key)(name or "", used)
+        return sym, key_cells(sym)
 
     def _segment_hits(self, a, b, ignore=None):
         tmp = np.zeros_like(self.grid)
@@ -193,7 +283,7 @@ class Page:
         R = 10
         g = np.zeros((int(PAGE_H*R), int(PAGE_W*R)), np.uint8)
         for i, (pts, width, closed, fill, dash) in enumerate(self.strokes):
-            if i in self.leaders: continue   # a label's own leader is meant to sit close
+            if i in self.leaders or width < 0: continue   # a label's own leader is meant to sit close
             p = (np.array(pts)*R).astype(np.int32)
             if fill: cv2.fillPoly(g, [p], 255)
             cv2.polylines(g, [p], closed, 255, max(1, int(width*R)))
@@ -203,28 +293,56 @@ class Page:
         inside = all(MARGIN-1 <= x <= PAGE_W-MARGIN+1 and MARGIN-1 <= y <= PAGE_H-MARGIN+1 for x, y in self.dots)
         return {"min_clearance_mm": round(float(min(d)), 2) if d and self.strokes else None,
                 "dots_within_margins": inside,
-                "min_line_width_mm": min((w for _, w, *_ in self.strokes), default=None)}
+                "min_line_width_mm": min((w for _, w, *_ in self.strokes if w > 0), default=None)}
 
     # ---------- output ----------
     def key_lines_needed(self):
         return len(self.key)
 
     def key_height(self):
-        return 2 * LINE_PITCH * len(self.tkey) + LINE_PITCH * len(self.key)
+        if not (self.key or self.tkey or self.lkey or self.pkey):
+            return 0
+        return (LINE_PITCH * (1 if self.key_title else 0) + 2 * LINE_PITCH * len(self.tkey)
+                + LINE_PITCH * (len(self.lkey) + len(self.pkey) + len(self.key)))
 
     def finish_key(self):
-        """Write the key (once): area textures first, each with a 1 x 1/2 inch sample and its meaning
-        starting in cell 6 (BANA 5.8.4, 5.9.1), then the letter key for labels."""
-        if (self.key or self.tkey) and not getattr(self, "_key_done", False):
+        """Write the key once, in BANA order (5.7.1, 5.8.4): "Key:", area textures (1 x 1/2 inch sample),
+        line styles (1 inch sample), point symbols, then the letter key in alphabetical order. Samples
+        start in cell 1 and explanations in cell 6 (5.9, 5.14.6); key symbols are followed by one blank
+        cell (5.8.4.5)."""
+        if (self.key or self.tkey or self.lkey or self.pkey) and not getattr(self, "_key_done", False):
             from engine import textures
-            y = self.top if self.key_at_top else PAGE_H - MARGIN - self.key_height()
+            y = self.key_y if self.key_y is not None else (
+                self.top if self.key_at_top else PAGE_H - MARGIN - self.key_height())
+            if self.key_title:
+                self.place_cells(list(self.key_title), MARGIN, y, register=False)
+                y += LINE_PITCH
+            last = None
             for name, cells in self.tkey:
                 textures.swatch(self, MARGIN, y, name)
                 self.place_cells(list(cells), MARGIN + 5 * CELL_PITCH, y + 1.5, register=False)
+                last = (MARGIN + 5 * CELL_PITCH, y + 1.5, cells)
                 y += 2 * LINE_PITCH
-            for letter, cells in self.key:
-                self.place_cells(self.tr(letter) + [0] + list(cells), MARGIN, y, register=False)
+            for width, dash, cells in self.lkey:
+                ly = y + DOT_PITCH
+                self.add([(MARGIN, ly), (MARGIN + 25.4, ly)], width, dash=dash)
+                self.place_cells(list(cells), MARGIN + 5 * CELL_PITCH, y, register=False)
+                last = (MARGIN + 5 * CELL_PITCH, y, cells)
                 y += LINE_PITCH
+            for symbol, size, cells in self.pkey:
+                draw_point(self, MARGIN + 1.5 * CELL_PITCH + DOT_PITCH / 2, y + DOT_PITCH, symbol, size,
+                           halo=False)
+                self.place_cells(list(cells), MARGIN + 5 * CELL_PITCH, y, register=False)
+                last = (MARGIN + 5 * CELL_PITCH, y, cells)
+                y += LINE_PITCH
+            for sym, cells in sorted(self.key, key=lambda e: _key_sort(e[0])):
+                kc = key_cells(sym)
+                self.place_cells(kc + [0] + list(cells), MARGIN, y, register=False)
+                last = (MARGIN, y, kc + [0] + list(cells))
+                y += LINE_PITCH
+            if self.key_close and last:
+                x, ly, cells = last
+                self.place_cells(list(self.key_close), x + (len(cells) + 0) * CELL_PITCH, ly, register=False)
             self._key_done = True
 
     def render(self, path):
@@ -247,6 +365,15 @@ class Page:
         for i, (pts, width, closed, fill, dash) in enumerate(self.strokes):
             # On ViewPlus, lighter means lower dots: keep textures below outlines (BANA: never overpower).
             g = tex_gray if (mode == "viewplus" and i in self.texture_idx) else 0
+            if width < 0:                         # eraser: blank space around a point symbol
+                c.setFillGray(1); c.setDash([])
+                p = c.beginPath()
+                p.moveTo(pts[0][0]*mm, (PAGE_H-pts[0][1])*mm)
+                for x, y in pts[1:]:
+                    p.lineTo(x*mm, (PAGE_H-y)*mm)
+                p.close()
+                c.drawPath(p, stroke=0, fill=1)
+                continue
             c.setStrokeGray(g); c.setFillGray(g)
             c.setLineWidth(width*mm)
             c.setDash([d*mm for d in dash]) if dash else c.setDash([])

@@ -26,10 +26,30 @@ from engine import textures
 from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
+from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size
 
 KEY_RESERVE = LINE_PITCH * 3.2
 FIG_PAD = 10
-WIDTH = {"main": 1.5, "detail": 1.0}
+# Line strengths, strongest first (BANA 2022 Appendix F; 6.6.4.4, 6.6.4.6): plotted data lines are the strongest,
+# then outlines and axes, then details, then grid lines; lead lines are weaker still (engine LEADER_W).
+WIDTH = {"bold": 2.1, "main": 1.5, "detail": 1.0, "grid": 0.8}
+# Dashes 1/4-3/8 inch with gaps about half as long (BANA 3.4.3.3); dots ~3 mm apart (round caps make dots).
+DASH = {"dashed": (7.0, 3.5), "dotted": (0.01, 3.0)}
+# Graphs where BANA leaves the numeric indicator off plain numbers (Unit 6 chart; 6.5.1.1, 6.6.2, 6.9.1, 6.10.1).
+NO_NUMERIC_INDICATOR = {"number_line", "coordinate_plane", "clock", "ruler", "protractor", "thermometer"}
+TN_OPEN, TN_CLOSE = [8, 40, 35], [8, 40, 28]     # UEB transcriber's note indicators
+import re as _re
+_PURE_NUMBER = _re.compile(r"^\s*[-\u2212+]?\s*\d+([.,]\d+)?\s*°?\s*$")
+
+
+def line_style(sh):
+    st = sh.get("style") or ("dashed" if sh.get("dashed") else "solid")
+    return st if st in ("solid", "dashed", "dotted") else "solid"
+
+
+def _answer_choice(fig):
+    """Lettered answer choices (A. B. C. D.) may sit side by side to be compared (BANA 5.1.5)."""
+    return bool(_re.match(r"^\(?[A-Ha-h][.)]?\)?\s*$", (fig.get("number") or "").strip()))
 
 
 # ---------------------------------------------------------------- refinement
@@ -178,6 +198,8 @@ def figure_bbox(fig):
     pts = []
     for sh in fig["shapes"]:
         pts += sh.get("points", [])
+        if sh["kind"] == "point" and sh.get("center"):
+            pts.append(sh["center"])
         if sh["kind"] == "ellipse":
             (cx, cy), (rx, ry) = sh["center"], sh["radius"]
             pts += [[cx-rx, cy-ry], [cx+rx, cy+ry]]
@@ -247,9 +269,27 @@ class Layout:
                     self.notes.append(msg)
         return rich_cells(segments, self.code, self.math)   # text_cells leaves those characters out
 
+    @property
+    def english(self):
+        from app.braille import ENGLISH_CODES
+        return self.code in ENGLISH_CODES
+
+    def _setup_page(self, p):
+        if self.english:      # BANA 5.8.4.1: the key starts with "Key:" inside transcriber's note indicators
+            p.key_title = TN_OPEN + self.cells([{"text": "Key:"}])
+            p.key_close = TN_CLOSE
+        return p
+
     def new_page(self):
-        p = Page(None, tr=self.tr)
-        y = p.place_lines(self.cells([{"text": self.title}]), MARGIN, MARGIN) if self.title else MARGIN
+        p = self._setup_page(Page(None, tr=self.tr))
+        y = MARGIN
+        if self.title:        # BANA 5.3.1: the title is a centred heading
+            tcells = self.cells([{"text": self.title}])
+            if len(tcells) <= 34:
+                p.place_cells(tcells, (PAGE_W - braille_size(tcells)[0]) / 2, MARGIN)
+                y = MARGIN + LINE_PITCH
+            else:
+                y = p.place_lines(tcells, MARGIN, MARGIN)
         p.top = y + LINE_PITCH * 0.4
         self.y = p.top
         self.pages.append(p)
@@ -286,6 +326,14 @@ class Layout:
                 self.page.closed = True    # uses the key space, so nothing else goes on this page
             else:
                 self.new_page()
+        self._row = None
+        self.y = self.page.place_lines(cells, MARGIN, self.y) + LINE_PITCH * 0.3
+
+    def add_tn(self, text):
+        """A short transcriber's note line (UEB indicators) before a graphic (BANA 5.6.4, 3.5.2)."""
+        cells = TN_OPEN + self.cells([{"text": text}]) + TN_CLOSE
+        if getattr(self.page, "closed", False) or LINE_PITCH * 2 > self.room():
+            self.new_page()
         self._row = None
         self.y = self.page.place_lines(cells, MARGIN, self.y) + LINE_PITCH * 0.3
 
@@ -339,7 +387,7 @@ class Layout:
             if bh * s_full > room and room >= 0.7 * bh * s_full:
                 s_full = room / bh
         prev = getattr(self, "_row", None)
-        if prev and prev["page"] is self.page:
+        if prev and prev["page"] is self.page and self._side_ok(fig):
             col_l = PAGE_W / 2 + 2
             (mx, _), (Mx, _) = figure_bbox(fig)
             fits_w = ((Mx - mx) * s_full + 6 + 6 <= PAGE_W - MARGIN - col_l   # number goes above
@@ -378,7 +426,7 @@ class Layout:
         (mx, _), (Mx, _) = figure_bbox(fig)
         half_r = PAGE_W / 2 - 2
         narrow = ((Mx - mx) * s_full + 6 + 6 <= half_r - MARGIN               # number goes above
-                  and not self._long_num(fig))
+                  and not self._long_num(fig) and self._side_ok(fig))
         if narrow and bh * s_full + 2*FIG_PAD + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
             trial = copy.deepcopy(self.page)
             n_notes = len(self.notes)
@@ -422,14 +470,27 @@ class Layout:
         if num_above and has_num:
             top += LINE_PITCH                    # number on its own line, figure below it
             fig_h += LINE_PITCH
-        ox = x_left + (avail_w - bw*s) / 2
+        # BANA 2.7: at the left margin, not centred (a little room is kept for labels on the left edge)
+        ox = x_left + min((avail_w - bw*s) / 2, 18.0)
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
         textured = []          # (outline in mm, texture, meaning): filled after labels are placed
+        points = []            # point symbols: drawn after lines so their blank space can cut them
+        kinds = {sh.get("symbol") or "filled_circle" for sh in fig["shapes"] if sh["kind"] == "point"}
+        psize = POINT_SIZE["large"] if len(kinds) > 1 else 4.5
         for sh in fig["shapes"]:
             w = WIDTH.get(sh.get("weight", "main"), 1.5)
-            dash = (3, 2) if sh.get("dashed") else None
+            st = line_style(sh)
+            if st == "dotted":
+                w = max(w, 1.3)                  # dots need body to rise on swell paper
+            dash = DASH.get(st)
             tex = sh.get("texture") if sh.get("texture") in textures.PALETTE else None
+            meaning = (sh.get("meaning") or "").strip()
+            if sh["kind"] == "point":
+                c = sh.get("center") or (sh.get("points") or [None])[0]
+                if c:
+                    points.append((T(c), sh.get("symbol") or "filled_circle", meaning))
+                continue
             if sh["kind"] == "ellipse":
                 (cx, cy) = T(sh["center"]); rx, ry = sh["radius"][0]*s, sh["radius"][1]*s
                 fill = sh.get("filled", False) and math.pi*rx*ry < 150 and not tex
@@ -437,6 +498,7 @@ class Layout:
                 p.add(outline, w, closed=True, fill=fill, dash=dash)
                 if tex:
                     textured.append((outline, tex, sh.get("texture_meaning", "")))
+                self._line_key(p, w, dash, meaning)
                 continue
             pts = [T(q) for q in sh["points"]]
             if len(pts) < 2:
@@ -446,14 +508,24 @@ class Layout:
             if sh.get("filled") and closed and not tex:
                 area = abs(cv2.contourArea(np.array(pts, np.float32)))
                 fill = area < 150
+            heads = []
+            if sh["kind"] == "arrow":
+                ends = sh.get("arrow_ends") or "end"
+                open_head = sh.get("arrowhead") == "open"
+                heads.append((pts[-1], pts[-2]))
+                if ends == "both":
+                    heads.append((pts[0], pts[1]))
+                if open_head:                    # BANA 3.4.3.7: shaft stops 1/8 inch short of an open head
+                    pts = list(pts)
+                    pts[-1] = _toward(pts[-1], pts[-2], 3.0)
+                    if ends == "both":
+                        pts[0] = _toward(pts[0], pts[1], 3.0)
             p.add(pts, w, closed=closed, fill=fill, dash=dash)
             if tex and closed:
                 textured.append((pts, tex, sh.get("texture_meaning", "")))
-            if sh["kind"] == "arrow":
-                tip, prev = np.array(pts[-1]), np.array(pts[-2])
-                d = (tip - prev) / max(np.linalg.norm(tip - prev), 1e-6); nrm = np.array([-d[1], d[0]])
-                base = tip - d*8
-                p.add([tuple(tip), tuple(base + nrm*3.5), tuple(base - nrm*3.5)], 0.8, closed=True, fill=True)
+            for tip, prev in heads:
+                arrowhead(p, tip, prev, w, sh.get("arrowhead") == "open")
+            self._line_key(p, w, dash, meaning)
         for r in fig.get("right_angles", []):
             c = np.array(T(r["corner"]))
             legs = []
@@ -467,12 +539,30 @@ class Layout:
             if len(legs) >= 2:
                 a, b = legs[0]*5, legs[1]*5
                 p.add([tuple(c+a), tuple(c+a+b), tuple(c+b)], 1.0)
+        if points:
+            # Blank space all round each point, unless points are clustered (scatter plots, BANA 6.6.5.7)
+            xy = np.array([q for q, _, _ in points])
+            gaps = [np.linalg.norm(xy[i] - xy[j]) for i in range(len(xy)) for j in range(i)]
+            halo = not gaps or min(gaps) >= psize + 6
+            if halo:
+                for (cx, cy), _, _ in points:
+                    p.add(ellipse_pts(cx, cy, psize/2 + 3, psize/2 + 3, 32), -1.0, closed=True, fill=True)
+            for (cx, cy), sym, meaning in points:
+                draw_point(p, cx, cy, sym, psize, halo=False)
+                if meaning:
+                    entry = (sym, psize, self.cells([{"text": meaning}]))
+                    if entry not in p.pkey:
+                        p.pkey.append(entry)
         p.bounds = (x0, top, x1, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
+        no_num = fig.get("graph_type") in NO_NUMERIC_INDICATOR
         for lb in fig.get("labels", []):
             try:
                 cells = self.cells(lb["segments"])
+                plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
+                if no_num and _PURE_NUMBER.match(plain):
+                    cells = [m for m in cells if m != NUM_IND]    # BANA: no numeric indicator on these graphs
                 if cells:
-                    p.label(cells, *T(lb["anchor"]))
+                    p.label(cells, *T(lb["anchor"]), name=plain)
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
         p.bounds = None
@@ -488,35 +578,70 @@ class Layout:
                 self.notes.append("An area was too small for a texture, so it is shown as an outline.")
         return fig_h + 2*pad
 
+    @staticmethod
+    def _side_ok(fig):
+        """BANA 5.1.4: numbered diagrams go one below the other. Lettered answer choices (5.1.5), clocks to
+        compare (6.1.1.2) and unnumbered figures may sit side by side."""
+        return not fig.get("number") or _answer_choice(fig) or fig.get("graph_type") == "clock"
+
+    def _line_key(self, p, w, dash, meaning):
+        """A line style that means something goes in the key with a 1-inch sample (BANA 5.9.2)."""
+        if meaning:
+            entry = (w, dash, self.cells([{"text": meaning}]))
+            if entry not in p.lkey and not any(e[0] == w and e[1] == dash for e in p.lkey):
+                p.lkey.append(entry)
+
     def _content_bottom(self, p):
         ys = [y for pts, *_ in p.strokes for _, y in pts] + [y for _, y in p.dots]
         return max(ys) if ys else p.top
 
+    @staticmethod
+    def _has_key(p):
+        return bool(p.key or p.tkey or p.lkey or p.pkey)
+
     def _move_long_keys(self):
-        """A key that doesn't fit under its page's content goes on its own page(s) right after it."""
+        """BANA 5.8.3: the key comes before the graphic. When it fits, it goes at the top of the page under
+        the title and everything else moves down; when it doesn't, it goes on its own page(s) just before
+        the graphic's page (5.8.3.2)."""
         out = []
         for p in self.pages:
-            out.append(p)
-            if not (p.key or p.tkey):
+            if not self._has_key(p) or getattr(p, "is_key_page", False):
+                out.append(p)
                 continue
-            if self._content_bottom(p) + 4 + p.key_height() <= PAGE_H - MARGIN:
+            kh = p.key_height() + LINE_PITCH * 0.5          # blank line between key and graphic
+            if self._content_bottom(p) + 3 + kh <= PAGE_H - MARGIN:
+                self._shift_down(p, p.top - 1.0, kh)
+                p.key_y = p.top
+                out.append(p)
                 continue
-            tkey, key = list(p.tkey), list(p.key)
-            p.tkey, p.key = [], []
-            if self._content_bottom(p) + 4 <= PAGE_H - MARGIN - LINE_PITCH:
-                p.place_lines(self.cells([{"text": "key on next page"}]), MARGIN, PAGE_H - MARGIN - LINE_PITCH)
-            k = None
-            entries = [("t", e) for e in tkey] + [("k", e) for e in key]
-            for kind, e in entries:
+            parts = [("t", e) for e in p.tkey] + [("l", e) for e in p.lkey] + \
+                    [("p", e) for e in p.pkey] + [("k", e) for e in sorted(p.key, key=lambda e: _key_sort(e[0]))]
+            p.tkey, p.lkey, p.pkey, p.key = [], [], [], []
+            kpages, k = [], None
+            for kind, e in parts:
                 need = 2 * LINE_PITCH if kind == "t" else LINE_PITCH
                 if k is None or k.top + k.key_height() + need > PAGE_H - MARGIN:
-                    k = Page(None, tr=self.tr)
-                    k.top = k.place_lines(self.cells([{"text": f"Key: {self.title}" if self.title else "Key"}]),
-                                          MARGIN, MARGIN) + LINE_PITCH * 0.4
+                    k = self._setup_page(Page(None, tr=self.tr))
+                    head = f"Key for the next page: {self.title}" if self.title else "Key for the next page"
+                    k.top = k.place_lines(self.cells([{"text": head}]), MARGIN, MARGIN) + LINE_PITCH * 0.4
                     k.key_at_top = True
-                    out.append(k)
-                (k.tkey if kind == "t" else k.key).append(e)
+                    k.is_key_page = True
+                    if kpages:
+                        k.key_title = None
+                    kpages.append(k)
+                {"t": k.tkey, "l": k.lkey, "p": k.pkey, "k": k.key}[kind].append(e)
+            for k2 in kpages[:-1]:
+                k2.key_close = None                         # the note closes after the last entry
+            out += kpages + [p]
         self.pages = out
+
+    @staticmethod
+    def _shift_down(p, y0, dy):
+        """Move everything on the page below y0 down by dy (to make room for the key above it)."""
+        mv = lambda pts: [(x, y + dy if y >= y0 else y) for x, y in pts]
+        p.strokes = [(mv(pts), *rest) for pts, *rest in p.strokes]
+        p.dots = [(x, y + dy) if y >= y0 else (x, y) for x, y in p.dots]
+        p.runs = [(x, y + dy if y >= y0 else y, c) for x, y, c in p.runs]
 
     def render(self, pdf_path, extra=True):
         """Swell-paper PDF at pdf_path; with extra, also <name>-viewplus.pdf and <name>-lines.pdf."""
@@ -553,6 +678,12 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                 lay.keep_with_figure(it["segments"], nxt)
             lay.add_text(it["segments"])
         elif it["type"] == "figure" and it.get("shapes"):
+            if it.get("measure"):
+                lay.notes.append("A drawing that is meant to be measured is not at its print size, so a ruler "
+                                 "or protractor reading will differ from print. Use the lengths and angles "
+                                 "given in the problem.")
+                if lay.english:
+                    lay.add_tn("The drawing below is not at print size.")
             lay.add_figure(it)
     lay.render(pdf_path)
     qa = [p.qa() for p in lay.pages]
@@ -604,3 +735,25 @@ def watermark(png_path, opacity=0.16):
             layer.alpha_composite(tile, (max(x, 0), max(y, 0)), (max(-x, 0), max(-y, 0)))
     page.alpha_composite(layer)
     page.convert("RGB").save(png_path, optimize=True)
+
+
+def _toward(a, b, d):
+    """Point d mm from a toward b."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    v = b - a; L = max(np.linalg.norm(v), 1e-6)
+    return tuple(a + v / L * min(d, L * 0.4))
+
+
+def arrowhead(p, tip, prev, w, open_head=False):
+    """BANA 3.4.3.7: a solid isosceles head with 30-45 degrees between its long sides (here 41), or an open
+    head whose two barbs form two sides of an equilateral triangle (used for chemical arrows)."""
+    tip, prev = np.asarray(tip, float), np.asarray(prev, float)
+    d = (tip - prev) / max(np.linalg.norm(tip - prev), 1e-6); nrm = np.array([-d[1], d[0]])
+    if open_head:
+        L = 7.0
+        b1 = tip - d*L*math.cos(math.radians(30)) + nrm*L*math.sin(math.radians(30))
+        b2 = tip - d*L*math.cos(math.radians(30)) - nrm*L*math.sin(math.radians(30))
+        p.add([tuple(b1), tuple(tip), tuple(b2)], max(w, 1.0))
+    else:
+        base = tip - d*8
+        p.add([tuple(tip), tuple(base + nrm*3.0), tuple(base - nrm*3.0)], 0.8, closed=True, fill=True)

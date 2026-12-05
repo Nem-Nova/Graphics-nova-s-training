@@ -1271,3 +1271,95 @@ def test_feedback_delete_one_selected_all_and_no_attention_box(site):
     _admin_post(client, "/admin/feedback/delete-all", confirm="1")
     assert count() == 0
     assert "Needs attention" not in client.get("/admin", auth=("nem", "testpass")).text
+
+
+# ---------------------------------------------------------------- BANA standards in the layout
+def _fig(shapes, labels=(), **kw):
+    return {"type": "figure", "shapes": shapes, "labels": list(labels), "right_angles": [], "kind": "diagram", **kw}
+
+
+def _render(scene, tmp_path, code="ueb2", math="ueb"):
+    from app.convert import Layout
+    import app.convert as C
+    cap = {}
+    orig = C.Layout.render
+    def grab(self, path, extra=True):
+        cap["lay"] = self
+        return orig(self, path, extra=False)
+    C.Layout.render = grab
+    try:
+        r = C.build_pdf(scene, str(tmp_path / "t.pdf"), code, math)
+    finally:
+        C.Layout.render = orig
+    return r, cap["lay"]
+
+
+def test_bana_key_symbols():
+    from engine.tactile import make_key, key_cells, LETTER_DOTS
+    used = set()
+    for name in ["stomach", "Africa", "aorta", "cecum", "liver", "x", "元素"]:
+        k = make_key(name, used)
+        if not k.startswith("#"):
+            assert len(k) == 2 and k[0] == name.lower()[0]
+            assert any(LETTER_DOTS[c] & 0b100100 for c in k)        # dot 3 or dot 6 (BANA 5.8.1.2)
+            assert k not in ("aa", "ac", "cc", "ca")
+        assert k not in used
+        used.add(k)
+    assert make_key("元素", set()) == "#1" and key_cells("#12")[0] == 60
+
+
+def test_bana_numeric_indicator_left_off_number_lines(tmp_path):
+    tick = lambda x: {"kind": "line", "points": [[x, 90], [x, 110]], "weight": "detail", "style": "solid"}
+    shapes = [{"kind": "arrow", "points": [[10, 100], [410, 100]], "arrow_ends": "both", "weight": "main",
+               "style": "solid"}] + [tick(x) for x in range(50, 400, 75)]
+    labels = [{"segments": [{"text": str(n)}], "anchor": [x, 120]} for n, x in zip(range(-2, 3), range(50, 400, 75))]
+    for gt, expect in (("number_line", False), ("bar_graph", True)):
+        _, lay = _render({"title": "Number line", "items": [_fig(shapes, labels, graph_type=gt)]}, tmp_path)
+        runs = [c for p in lay.pages for _, _, c in p.runs]
+        has_ind = any(60 in c for c in runs[1:])
+        assert has_ind == expect, gt
+
+
+def test_bana_points_lines_key_before_graphic_and_title_centred(tmp_path):
+    shapes = [{"kind": "polyline", "points": [[20, 300], [150, 120], [300, 60]], "weight": "bold", "style": "solid",
+               "meaning": "boys"},
+              {"kind": "polyline", "points": [[20, 320], [150, 220], [300, 160]], "weight": "bold", "style": "dashed",
+               "meaning": "girls"},
+              {"kind": "point", "center": [150, 120], "symbol": "filled_circle", "meaning": "measured"},
+              {"kind": "line", "points": [[10, 340], [320, 340]], "weight": "main", "style": "solid"},
+              {"kind": "line", "points": [[10, 340], [10, 40]], "weight": "main", "style": "solid"}]
+    r, lay = _render({"title": "Growth", "items": [_fig(shapes, graph_type="line_graph")]}, tmp_path)
+    p = lay.pages[-1]
+    assert len(p.lkey) == 2 and len(p.pkey) == 1                     # line styles and point symbol in the key
+    assert p.key_y is not None                                       # key placed before the graphic (5.8.3)
+    key_bottom = p.key_y + p.key_height()
+    drawing = [y for pts, w, *_ in p.strokes if w >= 2.0 and len(pts) > 2 for _, y in pts]   # plotted lines
+    assert min(drawing) > key_bottom
+    x, y, cells = p.runs[0]                                          # title is centred (5.3.1)
+    from engine.tactile import braille_size, PAGE_W
+    assert abs(x + braille_size(cells)[0] / 2 - PAGE_W / 2) < 1
+    assert any(w < 0 for _, w, *_ in p.strokes)                      # blank space around the point (6.6.2.2)
+    assert r["min_clearance_mm"] >= 3.0
+
+
+def test_bana_numbered_figures_stack_answer_choices_may_sit_side_by_side(tmp_path):
+    sq = lambda: [{"kind": "polygon", "points": [[0, 0], [60, 0], [60, 60], [0, 60]], "weight": "main",
+                   "style": "solid"}]
+    for nums, side in ((["1.", "2."], False), (["A.", "B."], True)):
+        _, lay = _render({"title": "Shapes", "items": [_fig(sq(), number=n) for n in nums]}, tmp_path)
+        xs = sorted({round(min(x for x, _ in pts)) for p in lay.pages for pts, w, *_ in p.strokes if w == 1.5})
+        assert (max(xs) - min(xs) > 60) == side, nums
+
+
+def test_bana_lead_lines_touch_component_and_are_long_enough(tmp_path):
+    import math
+    shapes = [{"kind": "polygon", "points": [[0, 0], [400, 0], [400, 300], [0, 300]], "weight": "main", "style": "solid"},
+              {"kind": "polygon", "points": [[180, 130], [220, 130], [220, 170], [180, 170]], "weight": "detail",
+               "style": "solid"}]
+    labels = [{"segments": [{"text": "the nucleus of the cell"}], "anchor": [200, 150]},
+              {"segments": [{"text": "cell wall"}], "anchor": [0, 150]}]
+    _, lay = _render({"title": "Cell", "items": [_fig(shapes, labels, graph_type="biology")]}, tmp_path)
+    for p in lay.pages:
+        for i in p.leaders:
+            (x0, y0), (x1, y1) = p.strokes[i][0][:2]
+            assert math.hypot(x1 - x0, y1 - y0) >= 12                  # no stub lead lines (3.4.3.5)

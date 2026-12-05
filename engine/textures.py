@@ -94,7 +94,7 @@ def obstacles(page, skip=()):
     from engine.tactile import CELL_PITCH, DOT_PITCH
     geoms = []
     for i, (pts, width, closed, fill, dash) in enumerate(page.strokes):
-        if i in skip or i in page.texture_idx:
+        if i in skip or i in page.texture_idx or width < 0:
             continue
         if len(pts) >= 2:
             ring = list(pts) + ([pts[0]] if closed else [])
