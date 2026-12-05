@@ -100,7 +100,9 @@ Principles:
 - Mark right angles with right_angles when the print shows a right-angle box.
 - Rays/arrows: use kind "arrow" with the tip as the last point.
 - Charts: redraw from the data (axes, bars, gridlines) rather than tracing; label axes and values.
-- Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose. A photo of a whole scene with many overlapping objects (a busy street, a crowd, a cluttered room) and no purpose naming one subject is "not_workable": say why and suggest uploading a photo of one object or giving a purpose. Never output a jumble of fragments; if the result wouldn't be recognisable by touch, decline.
+- Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose.
+  Start with the subject's complete outer outline as ONE closed shape (the whole hand, the whole animal, the whole plate), so it reads as one recognisable thing by touch; then add at most about 8 inner parts that matter. Keep the real count of countable parts (a hand has 5 fingers, an insect 6 legs). Never draw loose disconnected pieces floating in space.
+  A photo of many small things (food on a plate, a pile, a shelf, a crowd) is drawn as the container or overall outline with word labels for what is in it, not by tracing each piece. A photo of a whole scene with many overlapping objects (a busy street, a crowd, a cluttered room) and no purpose naming one subject is "not_workable": say why and suggest uploading a photo of one object or giving a purpose. Never output a jumble of fragments; if the result wouldn't be recognisable by touch, decline.
 - If you removed or simplified meaningful content, set status "simplified" and say what in status_reason.
 - Text: transcribe instructions and problem text faithfully as "text" items in reading order; put math in mathml segments.
 - Coordinates are pixels in the image as given (origin top-left).
