@@ -39,6 +39,10 @@ the source documents listed at the end.
 - Point symbols: filled circle, open circle, square, triangle; 6 mm when more than one kind must be told
   apart (3.4.3.11), with 3 mm of blank space cut around them unless points are clustered (6.6.2.2,
   6.6.5.7, 6.11.1.4).
+- Crowded graph axes show every other number, keeping 0 (TG 6.6.1.3); on maps, states, provinces and
+  countries use the standard keys of TG Appendix C (app/bana_map_keys.json).
+- Last resort, so no label is ever lost: a key sits on its spot over lines with a blank break cut around it
+  (TG 8.5.10, 2.11); the customer is told to check it on the proof.
 - Area textures: at most 5 per figure (3 for artwork and young children), strongly different textures next to
   each other, smallest area 1/4 square inch, blank break between textures and lines (3.2.2, 3.4.3.1, 2.11).
 

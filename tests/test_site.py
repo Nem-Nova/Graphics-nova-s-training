@@ -1363,3 +1363,15 @@ def test_bana_lead_lines_touch_component_and_are_long_enough(tmp_path):
         for i in p.leaders:
             (x0, y0), (x1, y1) = p.strokes[i][0][:2]
             assert math.hypot(x1 - x0, y1 - y0) >= 12                  # no stub lead lines (3.4.3.5)
+
+
+def test_bana_crowded_axis_thinned_and_map_keys(tmp_path):
+    shapes = [{"kind": "line", "points": [[0, 300], [400, 300]], "weight": "main", "style": "solid"},
+              {"kind": "line", "points": [[0, 0], [0, 300]], "weight": "main", "style": "solid"}]
+    labels = [{"segments": [{"text": str(1990 + k)}], "anchor": [k * 20, 300]} for k in range(20)]
+    r, lay = _render({"title": "Years", "items": [_fig(shapes, labels, graph_type="line_graph")]}, tmp_path)
+    assert any("every other one" in n for n in r["notes"])
+    from app.convert import map_keygen
+    assert map_keygen("New York", set()) == "ny" and map_keygen("Quebec", set()) == "qc"
+    assert map_keygen("Brazil", set()) == "br" and map_keygen("Gondor", set()) != ""
+    assert r["min_clearance_mm"] >= 3.0

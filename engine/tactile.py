@@ -51,6 +51,8 @@ def make_key(name, used):
     words = re.findall(r"[a-z]+", "".join(ch for ch in plain if not unicodedata.combining(ch)))
     if words:
         first, rest = words[0][0], "".join(words)[1:]
+        if len(words) == 1 and len(words[0]) == 2 and words[0] not in used and words[0] not in ("aa", "ac", "cc", "ca"):
+            return words[0]                    # a two-letter name keys as itself (e.g. "ny")
         cands = []
         if len(words) > 1:
             cands.append(first + words[1][0])
@@ -129,6 +131,7 @@ class Page:
         self.keygen = None     # name -> key symbol (set by the layout; BANA 5.8 two-letter keys)
         self.leaders = set()
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
+        self.bgrid = np.zeros_like(self.grid)     # braille only (for the last-resort placement over lines)
         self.title = title
         self.top = MARGIN + LINE_PITCH * 1.6   # leave title line
         if title:
@@ -171,6 +174,8 @@ class Page:
         if register:
             cv2.rectangle(self.grid, (int((x-1)*self.RES), int((y-1)*self.RES)),
                           (int((x+w+1)*self.RES), int((y+h+1)*self.RES)), 255, -1)
+            cv2.rectangle(self.bgrid, (int((x-1)*self.RES), int((y-1)*self.RES)),
+                          (int((x+w+1)*self.RES), int((y+h+1)*self.RES)), 255, -1)
         return w, h
 
     def _cells(self, text):
@@ -185,6 +190,7 @@ class Page:
         if register:
             x0, y0 = int((x-1)*self.RES), int((y-1)*self.RES)
             cv2.rectangle(self.grid, (x0, y0), (int((x+w+1)*self.RES), int((y+h+1)*self.RES)), 255, -1)
+            cv2.rectangle(self.bgrid, (x0, y0), (int((x+w+1)*self.RES), int((y+h+1)*self.RES)), 255, -1)
         return w, h
 
     bounds = None   # optional (x0, y0, x1, y1) area labels must stay inside
@@ -260,7 +266,34 @@ class Page:
             if entry not in self.key:
                 self.key.append(entry)
             return False
+        if self._try_over_lines(kcells, ax, ay):
+            if entry not in self.key:
+                self.key.append(entry)
+            self.over_lines = getattr(self, "over_lines", 0) + 1
+            return False
         raise RuntimeError("no room for a label - needs human review")
+
+    def _try_over_lines(self, cells, ax, ay):
+        """Last resort, so nothing is lost: put the key right on its spot even over lines (BANA 8.5.10 lets a
+        label cross a line when necessary), cutting a blank break under it (2.11)."""
+        w, h = braille_size(cells)
+        x0, y0, x1, y1 = self.bounds or (MARGIN, self.top, PAGE_W-MARGIN, PAGE_H-MARGIN)
+        m = 2.0
+        for dist in (0, 3, 6, 9, 12, 16, 20):
+            for ang in range(0, 360, 30 if dist else 360):
+                x = ax + dist*math.cos(math.radians(ang)) - w/2
+                y = ay + dist*math.sin(math.radians(ang)) - h/2
+                if x < x0 or y < y0 or x+w > x1 or y+h > y1:
+                    continue
+                c = int((m + 1.5)*self.RES)
+                if self.bgrid[max(int(y*self.RES)-c, 0):int((y+h)*self.RES)+c,
+                              max(int(x*self.RES)-c, 0):int((x+w)*self.RES)+c].any():
+                    continue
+                b = CLEAR + DOT_DIAM/2 + 0.3        # the break keeps the full 1/8 inch clearance
+                self.add([(x-b, y-b), (x+w+b, y-b), (x+w+b, y+h+b), (x-b, y+h+b)], -1.0, closed=True, fill=True)
+                self.place_text(cells, x, y)
+                return True
+        return False
 
     def key_symbol(self, name, cells):
         """BANA 5.8: a 2-letter key (same item, same key), or a numeric key for text with no letters."""
@@ -283,8 +316,10 @@ class Page:
         R = 10
         g = np.zeros((int(PAGE_H*R), int(PAGE_W*R)), np.uint8)
         for i, (pts, width, closed, fill, dash) in enumerate(self.strokes):
-            if i in self.leaders or width < 0: continue   # a label's own leader is meant to sit close
+            if i in self.leaders: continue   # a label's own leader is meant to sit close
             p = (np.array(pts)*R).astype(np.int32)
+            if width < 0:                    # a blank break cut into the lines drawn before it
+                cv2.fillPoly(g, [p], 0); continue
             if fill: cv2.fillPoly(g, [p], 255)
             cv2.polylines(g, [p], closed, 255, max(1, int(width*R)))
         dist = cv2.distanceTransform(255-g, cv2.DIST_L2, 5) / R

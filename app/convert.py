@@ -26,7 +26,7 @@ from engine import textures
 from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
-from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size
+from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH
 
 KEY_RESERVE = LINE_PITCH * 3.2
 FIG_PAD = 10
@@ -40,6 +40,30 @@ NO_NUMERIC_INDICATOR = {"number_line", "coordinate_plane", "clock", "ruler", "pr
 TN_OPEN, TN_CLOSE = [8, 40, 35], [8, 40, 28]     # UEB transcriber's note indicators
 import re as _re
 _PURE_NUMBER = _re.compile(r"^\s*[-\u2212+]?\s*\d+([.,]\d+)?\s*°?\s*$")
+
+
+# Axis values may show every other number when crowded (BANA 6.6.1.3, 6.6.2.3); never bar labels (6.6.1.3).
+THIN_AXIS_TYPES = {"coordinate_plane", "line_graph", "scatter_plot", "number_line", "thermometer", "ruler"}
+_MAP_KEYS = None
+
+
+def map_keygen(name, used):
+    """BANA Appendix C: standard keys for states, provinces and countries (postal / ISO codes)."""
+    global _MAP_KEYS
+    if _MAP_KEYS is None:
+        import json
+        try:
+            _MAP_KEYS = json.load(open(os.path.join(os.path.dirname(__file__), "bana_map_keys.json")))
+        except OSError:
+            _MAP_KEYS = {}
+    import unicodedata
+    n = unicodedata.normalize("NFKD", (name or "").lower())
+    n = " ".join(_re.sub(r"[^a-z ]", " ", "".join(c for c in n if not unicodedata.combining(c))).split())
+    code = _MAP_KEYS.get(n)
+    if code and code not in used:
+        return code
+    from engine.tactile import make_key
+    return make_key(name, used)
 
 
 def line_style(sh):
@@ -555,7 +579,8 @@ class Layout:
                         p.pkey.append(entry)
         p.bounds = (x0, top, x1, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
         no_num = fig.get("graph_type") in NO_NUMERIC_INDICATOR
-        for lb in fig.get("labels", []):
+        p.keygen = map_keygen if fig.get("graph_type") == "map" else None
+        for lb in self._thin_axis_numbers(fig, T):
             try:
                 cells = self.cells(lb["segments"])
                 plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
@@ -565,6 +590,10 @@ class Layout:
                     p.label(cells, *T(lb["anchor"]), name=plain)
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
+        if getattr(p, "over_lines", 0):
+            self.notes.append("A few keyed labels had to sit on top of lines in a crowded spot, with a small gap "
+                              "cut in the lines under them. Check them on the proof.")
+            p.over_lines = 0
         p.bounds = None
         # Area textures last, so they keep their distance from every line and label (BANA 2.11, 3.4.3.13).
         # Smaller areas first, so a big background texture never covers a small one inside it.
@@ -577,6 +606,50 @@ class Layout:
             else:
                 self.notes.append("An area was too small for a texture, so it is shown as an outline.")
         return fig_h + 2*pad
+
+    def _thin_axis_numbers(self, fig, T):
+        """Labels to place. On crowded graph axes, keep every 2nd (or 3rd...) number, keeping 0 where it is
+        shown, so the values can sit beside their ticks instead of going into a key (BANA 6.6.1.3)."""
+        labels = list(fig.get("labels", []))
+        if fig.get("graph_type") not in THIN_AXIS_TYPES:
+            return labels
+        nums = []
+        for i, lb in enumerate(labels):
+            plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
+            if _PURE_NUMBER.match(plain):
+                x, y = T(lb["anchor"])
+                nums.append((i, x, y, len(self.cells(lb["segments"])), plain))
+        drop = set()
+        for axis in (0, 1):                 # 0: a row of values along a horizontal axis; 1: a column along a vertical one
+            groups = []
+            for n in sorted(nums, key=lambda t: t[2 - axis]):
+                for g in groups:
+                    if abs(g[0][2 - axis] - n[2 - axis]) < 3.0:
+                        g.append(n); break
+                else:
+                    groups.append([n])
+            for g in groups:
+                if len(g) < 4:
+                    continue
+                g.sort(key=lambda t: t[1 + axis])
+                gaps = [g[k+1][1 + axis] - g[k][1 + axis] for k in range(len(g) - 1)]
+                spacing = sorted(gaps)[len(gaps) // 2]
+                if spacing <= 0:
+                    continue
+                need = (max(t[3] for t in g) * CELL_PITCH + 4.8) if axis == 0 else 9.5
+                step = 1
+                while spacing * step < need and step < 5:
+                    step += 1
+                if step == 1:
+                    continue
+                zero = next((k for k, t in enumerate(g) if t[4].strip("° ") in ("0", "0.0")), 0)
+                for k, t in enumerate(g):
+                    if (k - zero) % step:
+                        drop.add(t[0])
+        if drop:
+            self.notes.append("Some numbers on a crowded graph axis are left out (every other one), as the "
+                              "braille standards allow, so the rest can sit right beside their marks.")
+        return [lb for i, lb in enumerate(labels) if i not in drop]
 
     @staticmethod
     def _side_ok(fig):
