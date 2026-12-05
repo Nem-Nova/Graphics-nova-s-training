@@ -47,8 +47,8 @@ def paid(link, o):
             f"Download your print-ready PDF here:\n{link}\n\n"
             "On that page you'll find a version for swell paper, one for ViewPlus and APH embossers, one for Index "
             "embossers, and a braille text file.\n\n"
-            "Tip: after printing, cut off the top right corner of each sheet so the reader can find the top of the "
-            "page by touch (the standard BANA orientation cue).\n\n"
+            "Every page has a small raised triangle in its top right corner, so the reader can feel which way is "
+            "up.\n\n"
             "Keep this email: the link works for 90 days if you need to download it again." + SIGN)
 
 

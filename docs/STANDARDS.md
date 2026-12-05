@@ -65,7 +65,8 @@ the source documents listed at the end.
   general to specific, the page's own terms; graphs state the type, axes, ranges and data.
 
 ## Customers
-- Orientation: customers are told to cut off the top right corner of each loose sheet (TG 2.23).
+- Orientation (TG 2.23): instead of asking customers to cut off the top right corner, every page carries a
+  raised right triangle filling that corner (9 mm legs, 6.5 mm in from the edges), the same cue by touch.
 - Drawings meant to be measured get a transcriber's note that they are not at print size (TG 3.5.2).
 
 ## Sources

@@ -18,6 +18,8 @@ CELL_PITCH = 6.22     # cell-to-cell
 LINE_PITCH = 10.16    # line-to-line
 DOT_DIAM = 1.45 * 0.80  # reduced 20% because swell paper spreads dots
 CLEAR = 3.2           # min clearance between braille and lines (~1/8 in)
+ORIENT_INSET = 6.5    # orientation triangle: corner this far from the paper edges (inside printer margins)
+ORIENT_LEG = 9.0      # and legs this long
 # BANA Guidelines and Standards for Tactile Graphics, 2022
 NEAR_GAPS = (4.6, 5.3, 6.0, 7.0)       # label beside its component: 3-6 mm (3.4.3.12); 4.6 is the closest
                                        # our 3.2 mm braille-to-ink clearance allows next to a 1.5 mm line
@@ -396,6 +398,15 @@ class Page:
         self.finish_key()
         c.setFillGray(0); c.setStrokeGray(0)
         c.setLineCap(1); c.setLineJoin(1)
+        # Orientation cue on every page (BANA 2.23): a raised right triangle filling the top right corner, so
+        # the reader feels which way is up, as with a cut-off corner, with nothing to cut. It sits in the
+        # margin, at least 5 mm from any braille or drawing.
+        x1, y0, leg = PAGE_W - ORIENT_INSET, ORIENT_INSET, ORIENT_LEG
+        tri = c.beginPath()
+        tri.moveTo(x1*mm, (PAGE_H-y0)*mm); tri.lineTo((x1-leg)*mm, (PAGE_H-y0)*mm)
+        tri.lineTo(x1*mm, (PAGE_H-y0-leg)*mm); tri.close()
+        c.setLineWidth(0.8*mm); c.setDash([])
+        c.drawPath(tri, stroke=1, fill=1)
         tex_gray = float(__import__("os").environ.get("VP_TEXTURE_GRAY", "0.45"))
         for i, (pts, width, closed, fill, dash) in enumerate(self.strokes):
             # On ViewPlus, lighter means lower dots: keep textures below outlines (BANA: never overpower).

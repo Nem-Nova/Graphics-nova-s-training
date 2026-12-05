@@ -1375,3 +1375,22 @@ def test_bana_crowded_axis_thinned_and_map_keys(tmp_path):
     assert map_keygen("New York", set()) == "ny" and map_keygen("Quebec", set()) == "qc"
     assert map_keygen("Brazil", set()) == "br" and map_keygen("Gondor", set()) != ""
     assert r["min_clearance_mm"] >= 3.0
+
+
+def test_orientation_triangle_on_every_page_clear_of_braille(tmp_path):
+    import fitz
+    from engine.tactile import PAGE_W, ORIENT_INSET, ORIENT_LEG, DOT_DIAM
+    sq = [{"kind": "polygon", "points": [[0, 0], [300, 0], [300, 300], [0, 300]], "weight": "main", "style": "solid"}]
+    title = "A very long worksheet title that wraps onto a second braille line for sure"
+    r, lay = _render({"title": title, "items": [_fig(sq, [{"segments": [{"text": "square"}], "anchor": [300, 0]}])]},
+                     tmp_path)
+    doc = fitz.open(str(tmp_path / "t.pdf"))
+    for page in doc:
+        clip = fitz.Rect((PAGE_W - ORIENT_INSET - ORIENT_LEG + 2) * 72 / 25.4, (ORIENT_INSET + 1) * 72 / 25.4,
+                         (PAGE_W - ORIENT_INSET - 1) * 72 / 25.4, (ORIENT_INSET + 3) * 72 / 25.4)
+        pix = page.get_pixmap(clip=clip, dpi=150)
+        assert min(pix.samples) < 50                       # the corner is inked on every page
+    x_min = PAGE_W - ORIENT_INSET - ORIENT_LEG
+    for p in lay.pages:
+        for x, y in p.dots:
+            assert not (x + DOT_DIAM > x_min - 5 and y - DOT_DIAM < ORIENT_INSET + ORIENT_LEG + 5)
