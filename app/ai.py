@@ -196,7 +196,7 @@ def prepare_image(path_in: str, path_out: str) -> tuple[int, int]:
 
 def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
               api_key: str | None = None, client: httpx.Client | None = None, expert: str = "",
-              history: str = "") -> dict:
+              history: str = "", rules: list[str] | None = None) -> dict:
     api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
     import cv2
     h, w = cv2.imread(image_path).shape[:2]
@@ -218,11 +218,16 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                      f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
     text += "\nCall submit_tactile_plan with the plan."
     from app import settings
-    system = SYSTEM
+    full = SYSTEM
+    if rules:
+        full += ("\n\nHouse rules from Nova's Training's tactile graphics expert, learned from earlier orders. "
+                 "Follow them; where one conflicts with the guidance above, the house rule wins:\n"
+                 + "\n".join(f"- {r}" for r in rules))
+    system = full
     if settings.get("prompt_cache"):
-        # The tool and instructions are identical on every call; cache them for 5 minutes (prefix order:
-        # tools, then system), so further pages within 5 minutes pay a small fraction for them.
-        system = [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}]
+        # The tool, instructions and house rules are identical on every call until a rule changes; cache them
+        # for 5 minutes (prefix order: tools, then system), so further pages pay a small fraction for them.
+        system = [{"type": "text", "text": full, "cache_control": {"type": "ephemeral"}}]
     body = {
         "model": MODEL, "max_tokens": 32000, "system": system,
         "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},

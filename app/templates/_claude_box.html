@@ -9,6 +9,7 @@
   <li class="chat-{{ m.role }}">
     <h3>{{ who.get(m.role, m.role) }}, {{ m.created|datefmt }}</h3>
     {% for para in m.text.split('\n\n') %}<p>{% for line in para.split('\n') %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endfor %}
+    {% if m.role == 'admin' or m.text.startswith('Asked for changes') %}<p><a href="/admin/rules?source={{ o.id }}&amp;draft={{ m.text|replace('Asked for changes: ', '')|truncate(380)|urlencode }}">Make a house rule from this{% if m.role == 'customer' %} customer request{% endif %}</a></p>{% endif %}
   </li>
 {% endfor %}
 </ol>

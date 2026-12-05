@@ -954,3 +954,50 @@ def feedback_read(fid: int, unread: str = Form("")):
 def feedback_read_all():
     db.run("UPDATE interest SET read=1 WHERE kind='mail_feedback'")
     return back("/admin/feedback", "All marked read.")
+
+
+# ------------------------------------------------------------------ house rules (what Claude learns from orders)
+@router.get("/rules", response_class=HTMLResponse)
+def rules_page(request: Request, draft: str = "", source: str = "", msg: str = "", err: str = ""):
+    return page(request, "admin_rules.html", rules=db.all_("SELECT * FROM house_rules ORDER BY active DESC, id"),
+                draft=draft[:db.MAX_RULE_LEN], source=source[:20], msg=msg, err=err,
+                max_rules=db.MAX_RULES, max_len=db.MAX_RULE_LEN,
+                active=db.one("SELECT COUNT(*) n FROM house_rules WHERE active=1")["n"])
+
+
+@router.post("/rules")
+def rules_action(action: str = Form(""), rid: str = Form(""), text: str = Form(""), source: str = Form(""),
+                 confirm: str = Form("")):
+    text = " ".join(text.split())[:db.MAX_RULE_LEN]
+    url = "/admin/rules"
+    if action == "add":
+        if len(text) < 8:
+            return back(url, err="Write the rule first (a sentence Claude should follow on every page).")
+        if db.one("SELECT COUNT(*) n FROM house_rules WHERE active=1")["n"] >= db.MAX_RULES:
+            return back(url, err=f"You have {db.MAX_RULES} active rules, the most allowed. Turn one off or combine some first.")
+        db.run("INSERT INTO house_rules(created, updated, text, active, source_oid) VALUES(?,?,?,1,?)",
+               time.time(), time.time(), text, (source or "")[:20] or None)
+        admin_log("rules", "", f"house rule added: {text[:80]}")
+        return back(url, "Rule added. Claude follows it from the next page on.")
+    r = db.one("SELECT * FROM house_rules WHERE id=?", int(rid) if rid.isdigit() else -1)
+    if not r:
+        return back(url, err="That rule no longer exists.")
+    if action == "save":
+        if len(text) < 8:
+            return back(url, err="A rule can't be empty. To remove it, use Delete.")
+        db.run("UPDATE house_rules SET text=?, updated=? WHERE id=?", text, time.time(), r["id"])
+        admin_log("rules", str(r["id"]), f"house rule edited: {text[:80]}")
+        return back(url, "Rule saved.")
+    if action in ("on", "off"):
+        if action == "on" and db.one("SELECT COUNT(*) n FROM house_rules WHERE active=1")["n"] >= db.MAX_RULES:
+            return back(url, err=f"You already have {db.MAX_RULES} active rules.")
+        db.run("UPDATE house_rules SET active=?, updated=? WHERE id=?", 1 if action == "on" else 0, time.time(), r["id"])
+        admin_log("rules", str(r["id"]), f"house rule turned {action}")
+        return back(url, "Rule turned " + action + ".")
+    if action == "delete":
+        if not confirm:
+            return back(url, err="Tick the box next to Delete to confirm.")
+        db.run("DELETE FROM house_rules WHERE id=?", r["id"])
+        admin_log("rules", str(r["id"]), "house rule deleted")
+        return back(url, "Rule deleted.")
+    return back(url, err="Choose what to do with the rule.")

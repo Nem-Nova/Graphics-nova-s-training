@@ -31,7 +31,8 @@ def site(tmp_path, monkeypatch):
     def fake_ai(image_path, purpose="", feedback="", previous=None, **kw):
         import cv2
         h, w = cv2.imread(image_path).shape[:2]
-        calls["ai"].append({"purpose": purpose, "feedback": feedback, "previous": previous is not None})
+        calls["ai"].append({"purpose": purpose, "feedback": feedback, "previous": previous is not None,
+                            "rules": kw.get("rules")})
         if "notworkable" in purpose:
             return {"status": "not_workable", "status_reason": "Crowd photo with no clear subject.",
                     "title": "", "description": "", "items": []}
@@ -142,7 +143,8 @@ def test_full_order_revise_paypal_download(site):
     r = client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "make labels bigger"}, follow_redirects=False)
     assert r.status_code == 303
     jobs.process(oid)
-    assert calls["ai"][-1] == {"purpose": "find the missing side", "feedback": "make labels bigger", "previous": True}
+    assert calls["ai"][-1] == {"purpose": "find the missing side", "feedback": "make labels bigger", "previous": True,
+                               "rules": []}
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     assert o["status"] == "proof" and o["revisions"] == 1 and "Revised" in o["description"]
     # pay with PayPal
@@ -1443,3 +1445,45 @@ def test_prompt_caching_request_report_and_toggle(site, tmp_path):
     oid, t = ids(upload(client, [img]))
     jobs.process(oid)
     assert db.one("SELECT COUNT(*) n FROM ai_calls WHERE oid=?", oid)["n"] == 1
+
+
+def test_house_rules_learned_with_approval(site, tmp_path):
+    import httpx, json as _j
+    from app import ai, settings
+    client, jobs, calls, db = site
+    A = "/admin/rules"
+    assert "err=" in _admin_post(client, A, action="add", text="hi").headers["location"]
+    _admin_post(client, A, action="add", text="Label graph axes with full words, never single letters.", source="abc")
+    _admin_post(client, A, action="add", text="Keep every arrowhead on food web diagrams.")
+    rid = db.one("SELECT id FROM house_rules ORDER BY id DESC LIMIT 1")["id"]
+    _admin_post(client, A, action="off", rid=str(rid))
+    assert db.active_rules() == ["Label graph axes with full words, never single letters."]
+    page_ = client.get(A, auth=("nem", "testpass")).text
+    assert "1 of 40 rules are on" in page_ and "(off)" in page_
+    assert "err=" in _admin_post(client, A, action="delete", rid=str(rid)).headers["location"]
+    _admin_post(client, A, action="delete", rid=str(rid), confirm="1")
+    assert db.one("SELECT COUNT(*) n FROM house_rules")["n"] == 1
+
+    # every conversion gets the active rules
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    assert calls["ai"][-1]["rules"] == ["Label graph axes with full words, never single letters."]
+    # the conversation offers to turn a change request into a rule
+    db.add_message(oid, "customer", "Asked for changes: please use full words on the axes")
+    conv = client.get(f"/admin/order/{oid}/conversation", auth=("nem", "testpass")).text
+    assert "Make a house rule from this customer request" in conv and "Placed the order" in conv
+    assert conv.count("Make a house rule") == 1
+
+    # the rules reach Claude's instructions, after the standards
+    out = str(tmp_path / "p.png"); ai.prepare_image(os.path.join(FIX, "pythag_scan.jpg"), out)
+    seen = []
+    def handler(req):
+        seen.append(_j.loads(req.content))
+        return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
+                                          "content": [{"type": "tool_use", "name": "submit_tactile_plan",
+                                                       "input": {"status": "ok", "title": "", "description": "",
+                                                                 "items": []}}]})
+    ai.read_page(out, api_key="k", client=httpx.Client(transport=httpx.MockTransport(handler)),
+                 rules=db.active_rules())
+    sys_text = seen[-1]["system"][0]["text"] if isinstance(seen[-1]["system"], list) else seen[-1]["system"]
+    assert sys_text.endswith("- Label graph axes with full words, never single letters.") and "house rule wins" in sys_text

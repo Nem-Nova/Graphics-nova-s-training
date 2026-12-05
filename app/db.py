@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS refunds(
 CREATE TABLE IF NOT EXISTS discounts(
   code TEXT PRIMARY KEY, kind TEXT, value INTEGER, max_uses INTEGER, uses INTEGER DEFAULT 0, expires REAL,
   active INTEGER DEFAULT 1, note TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS house_rules(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, text TEXT, active INTEGER DEFAULT 1,
+  source_oid TEXT, uses INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ai_calls(
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, oid TEXT, calls INTEGER, input INTEGER, output INTEGER,
   cache_write INTEGER, cache_read INTEGER, cached INTEGER);
@@ -110,3 +113,11 @@ def add_message(oid: str, role: str, text: str):
 def messages(oid: str, limit: int | None = None) -> list:
     rows = all_("SELECT * FROM order_messages WHERE oid=? ORDER BY id", oid)
     return rows[-limit:] if limit else rows
+
+
+MAX_RULES, MAX_RULE_LEN = 40, 400
+
+
+def active_rules() -> list[str]:
+    """The admin's approved house rules, sent to Claude with every page."""
+    return [r["text"] for r in all_("SELECT text FROM house_rules WHERE active=1 ORDER BY id")][:MAX_RULES]

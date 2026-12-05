@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Admin: house rules{% endblock %}
+{% block main %}
+<h1>House rules</h1>
+{% include "_admin_nav.html" %}
+<p>House rules are how Claude learns from your orders. Each rule is a short instruction that goes to Claude with every page, on top of the braille and tactile graphics standards it already follows. Where a rule conflicts with those defaults, your rule wins. Nothing becomes a rule unless you add it here, so one customer's odd request never changes everyone's graphics.</p>
+<p>Good rules are general: "Label the axes of every graph with full words, never single letters." Fixes for one order belong in that order's Work with Claude box instead.</p>
+<p>{{ active }} of {{ max_rules }} rules are on.</p>
+
+<h2>Add a rule</h2>
+<form method="post" action="/admin/rules">
+  <input type="hidden" name="action" value="add">
+  <input type="hidden" name="source" value="{{ source }}">
+  {% if source %}<p>Starting from <a href="/admin/order/{{ source }}/conversation">order {{ source }}</a>. Reword it so it applies to every order.</p>{% endif %}
+  <label for="new-rule">New rule</label>
+  <textarea id="new-rule" name="text" rows="3" maxlength="{{ max_len }}">{{ draft }}</textarea>
+  <button type="submit">Add rule</button>
+</form>
+
+<h2>Your rules</h2>
+{% if not rules %}<p>No rules yet.</p>{% endif %}
+{% for r in rules %}
+<h3>Rule {{ loop.index }}{{ '' if r.active else ' (off)' }}</h3>
+<form method="post" action="/admin/rules">
+  <input type="hidden" name="rid" value="{{ r.id }}">
+  <label for="rule-{{ r.id }}">Rule text</label>
+  <textarea id="rule-{{ r.id }}" name="text" rows="3" maxlength="{{ max_len }}">{{ r.text }}</textarea>
+  {% if r.source_oid %}<p>Came from <a href="/admin/order/{{ r.source_oid }}/conversation">order {{ r.source_oid }}</a>.</p>{% endif %}
+  <button type="submit" name="action" value="save">Save changes</button>
+  <button type="submit" name="action" value="{{ 'off' if r.active else 'on' }}">{{ 'Turn off' if r.active else 'Turn on' }}</button>
+  <div class="choice"><input type="checkbox" id="del-{{ r.id }}" name="confirm" value="1"><label for="del-{{ r.id }}">Yes, delete this rule</label></div>
+  <button type="submit" name="action" value="delete">Delete</button>
+</form>
+{% endfor %}
+{% endblock %}

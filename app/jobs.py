@@ -95,14 +95,16 @@ def process(oid: str):
         scene_path = os.path.join(d, f"scene-{i}.json")
         previous = json.load(open(scene_path)) if (revising and os.path.exists(scene_path)) else None
         scene = None
+        rules = db.active_rules()
         for attempt in range(2):                   # one bad page shouldn't sink the whole order
             try:
                 if expert:
                     scene = AI_READ(prepared, purpose=o["purpose"] or "", feedback="", previous=previous,
-                                    expert=expert, history=history)
+                                    expert=expert, history=history, rules=rules)
                 else:
                     scene = AI_READ(prepared, purpose=o["purpose"] or "",
-                                    feedback=(o["feedback"] or "") if revising else "", previous=previous)
+                                    feedback=(o["feedback"] or "") if revising else "", previous=previous,
+                                    rules=rules)
                 break
             except Exception:
                 log.warning("page %s of %s failed (attempt %s):\n%s", i, oid, attempt + 1, traceback.format_exc())
