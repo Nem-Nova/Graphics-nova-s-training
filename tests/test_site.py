@@ -1530,3 +1530,43 @@ def test_phone_alerts_sounds_per_event(site, monkeypatch):
     assert "set up" in page_ and "u" * 30 not in page_ and "a" * 30 not in page_       # keys never shown back
     _admin_post(client, A, action="remove_keys")
     assert not notify.configured()
+
+
+def test_change_requests_cannot_add_lots_of_new_content(site, monkeypatch):
+    client, jobs, calls, db = site
+    real = jobs.AI_READ
+
+    def ai(image_path, purpose="", feedback="", previous=None, **kw):
+        sc = real(image_path, purpose=purpose, feedback=feedback, previous=previous, **kw)
+        if "essay" in feedback:
+            sc["items"].append({"type": "text", "segments": [{"text": "An essay paragraph. " * 200}]})
+        elif "label" in feedback:
+            sc["items"].append({"type": "text", "segments": [{"text": "Hypotenuse is the longest side."}]})
+        elif "story" in feedback:
+            sc["declined_changes"] = "We didn't add the story; upload it as its own order."
+        return sc
+    monkeypatch.setattr(jobs, "AI_READ", ai)
+    O = {"origin": "https://graphics.test"}
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    jobs.process(oid)
+    d = jobs.order_dir(oid)
+    base = json.load(open(os.path.join(d, "base-1.json")))["size"]
+    assert base > 0
+    before = json.load(open(os.path.join(d, "scene-1.json")))
+    # a big addition: the page is kept as it was, and the customer is told why
+    client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "add a 300 page essay"}, headers=O)
+    jobs.process(oid)
+    after = json.load(open(os.path.join(d, "scene-1.json")))
+    assert after["items"] == before["items"]
+    o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    assert o["status"] == "proof" and "more than half again" in o["notes"]
+    assert json.load(open(os.path.join(d, "base-1.json")))["size"] == base       # the baseline doesn't move
+    # a small addition goes through
+    client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "add a label"}, headers=O)
+    jobs.process(oid)
+    assert "longest side" in json.dumps(json.load(open(os.path.join(d, "scene-1.json"))))
+    # what the model turned down is shown to the customer
+    client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "add a story"}, headers=O)
+    jobs.process(oid)
+    assert "didn't add the story" in db.one("SELECT notes FROM orders WHERE id=?", oid)["notes"]
+    assert jobs.content_size({"items": [{"segments": [{"mathml": "<math><mn>65</mn></math>"}]}]}) == 2

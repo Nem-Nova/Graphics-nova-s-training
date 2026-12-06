@@ -136,6 +136,23 @@ def process(oid: str):
             db.run("INSERT INTO ai_calls(created, oid, calls, input, output, cache_write, cache_read, cached) "
                    "VALUES(?,?,?,?,?,?,?,?)", time.time(), oid, int(u.get("calls", 1)), int(u.get("input_tokens", 0)),
                    int(u.get("output_tokens", 0)), cw, cr, 1 if settings.get("prompt_cache") else 0)
+        base_path = os.path.join(d, f"base-{i}.json")       # how much content the page started with
+        size = content_size(scene)
+        customer_revision = revising and not expert
+        if customer_revision and previous is not None and os.path.exists(base_path):
+            base = json.load(open(base_path)).get("size", 0)
+            if size > base * (1 + GROWTH_LIMIT) and size - base > GROWTH_MIN:
+                log.info("order %s page %s: revision grew content %s -> %s, kept the previous version", oid, i, base, size)
+                scene = previous
+                scene["declined_changes"] = (
+                    "We kept this page as it was: the changes asked for would add more than half again as much "
+                    "content as the original page. We can change how a page is shown, but not add new material to it. "
+                    "To get other material in braille, upload it as its own order.")
+        elif not customer_revision:                  # the first conversion, or the admin's own changes: new baseline
+            json.dump({"size": size}, open(base_path, "w"))
+        declined = scene.get("declined_changes") if customer_revision else ""
+        if declined:
+            notes.append(f"Page {i}: {declined}")
         json.dump(scene, open(scene_path, "w"))
         scenes.append(scene)
         if scene["status"] == "not_workable" or not scene["items"]:
@@ -235,6 +252,35 @@ def process(oid: str):
     if skipped:
         mailer.send(config.NOTIFY_EMAIL, f"Tactile order {oid}: {len(skipped)} of {len(pages)} pages skipped, "
                     f"waiting for the customer", emails.owner_partial(o, skipped))
+
+
+GROWTH_LIMIT = 0.5      # a customer's change request may add at most half again the page's original content
+GROWTH_MIN = 150        # ...but small pages may always gain a title, a few labels or key entries
+
+
+def content_size(scene) -> int:
+    """Roughly how much a plan puts on paper: characters of braille text plus 10 for each drawn shape."""
+    import re
+    n = 0
+
+    def walk(v, key=""):
+        nonlocal n
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k in ("description", "status_reason", "declined_changes", "_raw", "_usage"):
+                    continue
+                if k == "shapes" and isinstance(x, list):
+                    n += 10 * len(x)
+                walk(x, k)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, key)
+        elif isinstance(v, str) and key in ("text", "title", "meaning", "texture_meaning", "number"):
+            n += len(v.strip())
+        elif isinstance(v, str) and key == "mathml":
+            n += len(re.sub(r"<[^>]+>", "", v).strip())
+    walk(scene)
+    return n
 
 
 def _claude_reply(oid, scenes, notes, n_pdfs):
