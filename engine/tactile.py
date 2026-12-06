@@ -260,10 +260,19 @@ class Page:
         the full label beside it; the full label on a lead line; a 2-letter key beside it; a key on a lead
         line. Returns True when the full label was placed, False when it was keyed."""
         cells = self._cells(text)
+        w, h = braille_size(cells)
+        if self.box_clear(ax - w/2, ay - h/2, w, h):
+            # anchored in open space (a sign between two diagrams, a name inside a region): right on its spot
+            self.place_text(cells, ax - w/2, ay - h/2)
+            return True
         if self._try_near(cells, ax, ay, NEAR_GAPS):
             return True
         if leader and (self._try_leader(cells, ax, ay, LEAD_PREFERRED) or
                        self._try_leader(cells, ax, ay, LEAD_OTHER)):
+            return True
+        if leader and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
+            # BANA's own examples run lead lines across petals and textures to keep a whole-word label
+            # (Example 3-1); that is better than a 2-letter key. Lead lines still never cross each other.
             return True
         sym, kcells = self.key_symbol(name, cells)
         entry = (sym, cells)

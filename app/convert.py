@@ -285,7 +285,9 @@ def _detail_gap(fig):
             pts = np.array(pts)
         samples.append(pts[:200])
     near = []
-    touch = 0.004 * max(Mx - mx, My - my, 1)
+    # Lines within a few pixels of each other are the same printed line drawn twice (a shaded square's edge on
+    # a grid line, after snapping both to the ink), not two lines that must be told apart.
+    touch = max(0.004 * max(Mx - mx, My - my, 1), 3.5)
     for i in range(len(samples)):
         for j in range(i):
             d = np.sqrt(((samples[i][:, None, :] - samples[j][None, :, :]) ** 2).sum(-1)).min()
@@ -300,7 +302,9 @@ def target_long_side(fig):
     and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
     if fig.get("_solo") or fig.get("kind") == "artwork" or fig.get("graph_type") == "map":
         return 186.0                     # maps fill the page: outlines and borders need the size
-    labels, shapes = len(fig.get("labels", [])), len(fig["shapes"])
+    labels = len(fig.get("labels", []))
+    # grid lines and tick marks say little about how big a figure must be; outlines and parts do
+    shapes = sum(0.25 if sh.get("weight") in ("grid", "detail") else 1 for sh in fig["shapes"])
     if labels <= 4 and shapes <= 10:
         base = float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
     else:
@@ -321,6 +325,18 @@ def target_long_side(fig):
         need = MIN_DETAIL_GAP / gap * max(Mx - mx, My - my, 1)
         base = max(base, min(need, 186.0))
     return base
+
+
+def key_reserve(fig):
+    """Height (mm) to keep for the figure's key, so key and graphic share a page (BANA 5.8.3): textures
+    take two lines each, line styles and point symbols one, plus "Key:" and its closing note."""
+    tex = {sh.get("texture") for sh in fig["shapes"] if sh.get("texture") not in (None, "", "none")
+           and (sh.get("texture_meaning") or "").strip()}
+    lines = {(sh.get("weight"), sh.get("style")) for sh in fig["shapes"] if (sh.get("meaning") or "").strip()
+             and sh["kind"] != "point"}
+    pts = {sh.get("symbol") for sh in fig["shapes"] if sh["kind"] == "point" and (sh.get("meaning") or "").strip()}
+    n = 2 * len(tex) + len(lines) + len(pts)
+    return max(KEY_RESERVE, LINE_PITCH * (n + 2.5)) if n else KEY_RESERVE
 
 
 def _script(ch):
@@ -448,7 +464,7 @@ class Layout:
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
         avail_w = x_right - 6 - x_left - 2 * self._edge_room(fig)
         s = min(avail_w / bw, target_long_side(fig) / max(bw, bh))
-        full_h = PAGE_H - MARGIN - KEY_RESERVE - self.pages[-1].top - 2*FIG_PAD
+        full_h = PAGE_H - MARGIN - key_reserve(fig) - self.pages[-1].top - 2*FIG_PAD
         return min(s, full_h / bh), bh
 
     def _num_w(self, fig):
@@ -554,8 +570,8 @@ class Layout:
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
         x_left = MARGIN + self._num_w(fig)
-        room_h = PAGE_H - MARGIN - KEY_RESERVE - top - 2*FIG_PAD
-        s_wide = min((PAGE_W - MARGIN - 6 - x_left) / bw, 186.0 / max(bw, bh), room_h / bh)
+        room_h = PAGE_H - MARGIN - key_reserve(fig) - top - 2*FIG_PAD
+        s_wide = min((PAGE_W - MARGIN - 6 - x_left) / bw, target_long_side(fig) / max(bw, bh), room_h / bh)
         cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2)}
         left = [lb for lb in fig.get("labels", []) if abs(lb["anchor"][0] - mx) < 0.06 * bw]
         if left:
@@ -581,7 +597,7 @@ class Layout:
         best = None
         for c, r, xr in cands:
             trial = copy.deepcopy(self.page)
-            n_notes, n_key = len(self.notes), len(trial.key)
+            n_notes, n_key, n_lead = len(self.notes), len(trial.key), len(trial.leaders)
             fig["_left_room"], fig["_xr"] = r, xr
             try:
                 self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, top, c)
@@ -590,6 +606,7 @@ class Layout:
                 continue
             bad = [n for n in self.notes[n_notes:] if "could not" in n or "on top of lines" in n]
             cost = (len(trial.key) - n_key) + 3 * len(bad) + 2 * getattr(trial, "over_lines", 0)
+            cost += 0.25 * (len(trial.leaders) - n_lead)       # a label on its spot beats one on a lead line
             cost += 0 if self._clear(trial) else 3
             del self.notes[n_notes:]
             if best is None or cost < best[0]:
@@ -704,6 +721,10 @@ class Layout:
             # Blank space all round each point, unless points are clustered (scatter plots, BANA 6.6.5.7)
             xy = np.array([q for q, _, _ in points])
             gaps = [np.linalg.norm(xy[i] - xy[j]) for i in range(len(xy)) for j in range(i)]
+            if gaps and min(gaps) < psize + 1.5:
+                # Points packed close (a dot in each shaded square, stacked line-plot dots): shrink them so
+                # each stays a separate bump, never below 3 mm.
+                psize = max(3.0, min(psize, min(gaps) - 1.5))
             halo = not gaps or min(gaps) >= psize + 6
             if halo:
                 for (cx, cy), _, _ in points:
