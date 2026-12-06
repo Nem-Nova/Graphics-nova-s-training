@@ -1400,6 +1400,16 @@ def test_orientation_triangle_on_every_page_clear_of_braille(tmp_path):
             assert not (x + DOT_DIAM > x_min - 5 and y - DOT_DIAM < ORIENT_INSET + ORIENT_LEG + 5)
 
 
+def _first_look(body):
+    """Answer the classifier call (the page's first look) in mocked AI tests; None for other calls."""
+    import httpx
+    if (body.get("tool_choice") or {}).get("name") == "describe_page":
+        return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {"input_tokens": 0, "output_tokens": 0},
+                                          "content": [{"type": "tool_use", "id": "c", "name": "describe_page",
+                                                       "input": {"topics": ["text", "geometry"]}}]})
+    return None
+
+
 def test_prompt_caching_request_report_and_toggle(site, tmp_path):
     import httpx, json as _j
     from app import ai, settings, admin_routes
@@ -1410,6 +1420,8 @@ def test_prompt_caching_request_report_and_toggle(site, tmp_path):
     seen = []
 
     def handler(req):
+        if _first_look(_j.loads(req.content)):
+            return _first_look(_j.loads(req.content))
         seen.append(_j.loads(req.content))
         return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {
             "input_tokens": 3000, "output_tokens": 500, "cache_creation_input_tokens": 0,
@@ -1419,7 +1431,7 @@ def test_prompt_caching_request_report_and_toggle(site, tmp_path):
     settings.set("prompt_cache", True)
     sc = ai.read_page(out, api_key="k", client=c)
     assert seen[-1]["system"][0]["cache_control"] == {"type": "ephemeral"}
-    assert sc["_usage"]["cache_read_input_tokens"] == 5000 and sc["_usage"]["calls"] == 1
+    assert sc["_usage"]["cache_read_input_tokens"] == 5000 and sc["_usage"]["calls"] == 2   # first look + plan
     settings.set("prompt_cache", False)
     ai.read_page(out, purpose="a different request", api_key="k", client=c)
     assert isinstance(seen[-1]["system"], str)
@@ -1486,7 +1498,8 @@ def test_house_rules_learned_with_approval(site, tmp_path):
     ai.read_page(out, api_key="k", client=httpx.Client(transport=httpx.MockTransport(handler)),
                  rules=db.active_rules())
     sys_text = seen[-1]["system"][0]["text"] if isinstance(seen[-1]["system"], list) else seen[-1]["system"]
-    assert sys_text.endswith("- Label graph axes with full words, never single letters.") and "house rule wins" in sys_text
+    assert "<house_rules>" in sys_text and "house rule wins" in sys_text
+    assert sys_text.index("</core_rules>") < sys_text.index("- Label graph axes with full words, never single letters.")
 
 
 def test_phone_alerts_sounds_per_event(site, monkeypatch):
@@ -1661,7 +1674,7 @@ def test_number_line_numbers_from_mathml_sit_below_all_kept(tmp_path):
 
 
 def test_plans_repeatable_and_rules_checked(site, tmp_path):
-    """Temperature 0; an identical request reuses its plan (no new AI call); a broken rule (a 3-D view of a
+    """Only the guidelines the page needs; an identical request reuses its plan (no new AI call); a broken rule (a 3-D view of a
     cross-section) is sent back once and the corrected plan is used."""
     import httpx, json as _j
     from app import ai
@@ -1675,13 +1688,18 @@ def test_plans_repeatable_and_rules_checked(site, tmp_path):
     seen = []
 
     def handler(req):
-        body = _j.loads(req.content); seen.append(body)
+        body = _j.loads(req.content)
+        if _first_look(body):
+            return _first_look(body)
+        seen.append(body)
         plan = good if len(body["messages"]) > 1 else bad
         return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
             "content": [{"type": "tool_use", "id": f"t{len(seen)}", "name": "submit_tactile_plan", "input": plan}]})
     c = httpx.Client(transport=httpx.MockTransport(handler))
     sc = ai.read_page(out, purpose="skin", api_key="k", client=c)
-    assert seen[0]["temperature"] == 0
+    assert "temperature" not in seen[0]                 # current models refuse it; repeatability is the plan cache
+    st = seen[0]["system"] if isinstance(seen[0]["system"], str) else seen[0]["system"][0]["text"]
+    assert '<section name="three_d">' in st and '<section name="map">' not in st
     assert len(seen) == 2 and "perspective" in seen[1]["messages"][-1]["content"][0]["content"]
     assert sc["items"][0]["view"] == "cross_section"
     sc2 = ai.read_page(out, purpose="skin", api_key="k", client=c)
