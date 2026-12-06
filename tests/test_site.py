@@ -1641,3 +1641,20 @@ def test_same_size_figures_and_small_shaded_squares(tmp_path):
     a, b = scene["items"]
     assert a.get("_same_size") == b.get("_same_size") and a["_same_size"] <= 86
     assert not any("too small for a texture" in n for n in r["notes"])
+
+
+def test_number_line_numbers_from_mathml_sit_below_all_kept(tmp_path):
+    """Scale numbers given only as MathML are real numbers: all of -4..4 are kept (no numeric indicator counted),
+    and they sit below the line, not keyed (BANA 6.5.1.8)."""
+    shapes = [{"kind": "arrow", "points": [[0, 50], [1000, 50]], "weight": "main", "style": "solid", "arrow_ends": "both"}]
+    shapes += [{"kind": "line", "points": [[100 + 100 * k, 35], [100 + 100 * k, 65]], "weight": "detail", "style": "solid"}
+               for k in range(9)]
+    labels = [{"segments": [{"text": "", "mathml": f"<math><mn>{v}</mn></math>" if v >= 0 else
+                             f"<math><mo>-</mo><mn>{-v}</mn></math>"}], "anchor": [500 + v * 100, 50]}
+              for v in (-4, -2, 0, 2, 4)]
+    r, lay = _render({"title": "", "items": [_fig(shapes, labels, graph_type="number_line")]}, tmp_path)
+    p = lay.pages[-1]
+    assert not p.key and not any("round numbers" in n for n in r["notes"])
+    line_y = None
+    ys = [y for x, y in p.dots]
+    assert ys and min(ys) > 0

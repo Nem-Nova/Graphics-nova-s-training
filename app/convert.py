@@ -36,7 +36,8 @@ WIDTH = {"bold": 2.1, "main": 1.5, "detail": 1.0, "grid": 0.8}
 # Dashes 1/4-3/8 inch with gaps about half as long (BANA 3.4.3.3); dots ~3 mm apart (round caps make dots).
 DASH = {"dashed": (7.0, 3.5), "dotted": (0.01, 3.0)}
 # Graphs where BANA leaves the numeric indicator off plain numbers (Unit 6 chart; 6.5.1.1, 6.6.2, 6.9.1, 6.10.1).
-NO_NUMERIC_INDICATOR = {"number_line", "coordinate_plane", "clock", "ruler", "protractor", "thermometer"}
+NO_NUMERIC_INDICATOR = {"number_line", "coordinate_plane", "clock", "ruler", "protractor", "thermometer", "box_plot",
+                        "line_plot"}
 TN_OPEN, TN_CLOSE = [8, 40, 35], [8, 40, 28]     # UEB transcriber's note indicators
 import re as _re
 _PURE_NUMBER = _re.compile(r"^\s*[-\u2212+]?\s*\d+([.,]\d+)?\s*°?\s*$")
@@ -327,6 +328,17 @@ def target_long_side(fig):
         need = MIN_DETAIL_GAP / gap * max(Mx - mx, My - my, 1)
         base = max(base, min(need, 186.0))
     return base
+
+
+def plain_text(segments):
+    """A label's words, taking math segments as their plain characters (most axis numbers come as MathML)."""
+    out = []
+    for sg in segments:
+        t = (sg.get("text") or "").strip()
+        if not t and sg.get("mathml"):
+            t = _re.sub(r"<[^>]+>", "", sg["mathml"]).strip()
+        out.append(t)
+    return " ".join(x for x in out if x).strip()
 
 
 def key_reserve(fig):
@@ -752,19 +764,41 @@ class Layout:
                     entry = (sym, psize, self.cells([{"text": meaning}]))
                     if entry not in p.pkey:
                         p.pkey.append(entry)
-        p.bounds = (x0, top, x1, min(top + fig_h + 2*pad, PAGE_H - MARGIN - KEY_RESERVE))
+        extra = 16.0 if fig.get("graph_type") in ("number_line", "box_plot", "line_plot") else 0.0   # numbers below
+        p.bounds = (x0, top, x1, min(top + fig_h + 2*pad + extra, PAGE_H - MARGIN - KEY_RESERVE))
         no_num = fig.get("graph_type") in NO_NUMERIC_INDICATOR
         p.keygen = map_keygen if fig.get("graph_type") == "map" else None
+        gt = fig.get("graph_type")
+        ticks = []                     # short upright lines in mm: (x, top, bottom)
+        for sh in fig["shapes"]:
+            P = sh.get("points") or []
+            if sh["kind"] == "line" and len(P) == 2:
+                (x1, y1), (x2, y2) = T(P[0]), T(P[1])
+                if abs(x1 - x2) < 1.0 and abs(y1 - y2) < 20:
+                    ticks.append(((x1 + x2) / 2, min(y1, y2), max(y1, y2)))
+        p.cross_ok = gt in ("biology", "map", "physics", "flow_chart", "other", "none", None) or fig.get("kind") == "artwork"
         for lb in self._thin_axis_numbers(fig, T):
             try:
                 cells = self.cells(lb["segments"])
-                plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
+                plain = plain_text(lb["segments"])
+                # BANA 6.5.1.8 / 6.5.1.13: on number lines and plots numbers go below, letters above
+                p.prefer = None
+                if gt in ("number_line", "box_plot", "line_plot"):
+                    above = bool(_re.match(r"^\(?[A-Za-z]\)?$|^[\[\]()]$|^\+", plain))   # point letters, brackets, jumps
+                    p.prefer = 270 if above else 90
                 if no_num and _PURE_NUMBER.match(plain):
                     cells = [m for m in cells if m != NUM_IND]    # BANA: no numeric indicator on these graphs
                 if cells:
-                    p.label(cells, *T(lb["anchor"]), name=plain)
+                    ax, ay = T(lb["anchor"])
+                    if p.prefer is not None and ticks:
+                        # a scale number sits under (a letter over) the end of its tick mark, not on the line
+                        near = [t for t in ticks if abs(t[0] - ax) < 2.5 and t[1] - 1 <= ay <= t[2] + 1]
+                        if near:
+                            ay = max(t[2] for t in near) if p.prefer == 90 else min(t[1] for t in near)
+                    p.label(cells, ax, ay, name=plain)
             except RuntimeError:
                 self.notes.append("A label could not be placed clearly and needs review.")
+        p.prefer, p.cross_ok = None, True
         if getattr(p, "over_lines", 0):
             self.notes.append("A few keyed labels had to sit on top of lines in a crowded spot, with a small gap "
                               "cut in the lines under them. Check them on the proof.")
@@ -810,10 +844,13 @@ class Layout:
         value_axis_only = gt not in THIN_AXIS_TYPES     # bar graphs: only a value scale starting at 0, never bar names
         nums = []
         for i, lb in enumerate(labels):
-            plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
-            if _PURE_NUMBER.match(plain):
+            plain = plain_text(lb["segments"])
+            if _PURE_NUMBER.match(plain) and not plain.startswith("+"):     # "+10" jump labels are not scale values
                 x, y = T(lb["anchor"])
-                nums.append((i, x, y, len(self.cells(lb["segments"])), plain))
+                cl = self.cells(lb["segments"])
+                if gt in NO_NUMERIC_INDICATOR:
+                    cl = [m for m in cl if m != NUM_IND]      # dropped when drawn on these graphs
+                nums.append((i, x, y, len(cl), plain))
         drop = set()
         for axis in (0, 1):                 # 0: a row of values along a horizontal axis; 1: a column along a vertical one
             groups = []

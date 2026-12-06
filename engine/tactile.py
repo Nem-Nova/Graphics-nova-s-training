@@ -212,11 +212,20 @@ class Page:
         """Half-size of a w x h box along direction (dx, dy)."""
         return abs(dx) * w / 2 + abs(dy) * h / 2
 
+    prefer = None      # angle (degrees, y down: 90 = below) to try first for the next label
+    cross_ok = True    # whole-word lead lines may cross drawn lines (pictures, maps), not geometry or graphs
+
+    def _angles(self, step):
+        a = list(range(0, 360, step))
+        if self.prefer is None:
+            return a
+        return sorted(a, key=lambda x: min(abs(x - self.prefer), 360 - abs(x - self.prefer)))
+
     def _try_near(self, cells, ax, ay, gaps):
         """Label right beside its component, no lead line (BANA 3.4.3.12: 3 to 6 mm away)."""
         w, h = braille_size(cells)
         for gap in gaps:
-            for ang in range(0, 360, 15):
+            for ang in self._angles(15):
                 dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
                 e = self._extent(w, h, dx, dy) + gap
                 x, y = ax + dx*e - w/2, ay + dy*e - h/2
@@ -230,7 +239,7 @@ class Page:
         3 mm short of the braille (BANA 3.4.3.5, 3.4.3.6)."""
         w, h = braille_size(cells)
         for L in lengths:
-            for ang in range(0, 360, 10):
+            for ang in self._angles(10):
                 dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
                 e = self._extent(w, h, dx, dy)
                 cx, cy = ax + dx*(L + 3 + e), ay + dy*(L + 3 + e)
@@ -270,7 +279,7 @@ class Page:
         if leader and (self._try_leader(cells, ax, ay, LEAD_PREFERRED) or
                        self._try_leader(cells, ax, ay, LEAD_OTHER)):
             return True
-        if leader and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
+        if leader and self.cross_ok and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
             # BANA's own examples run lead lines across petals and textures to keep a whole-word label
             # (Example 3-1); that is better than a 2-letter key. Lead lines still never cross each other.
             return True

@@ -159,7 +159,8 @@ def rich_cells(segments, code: str = "ueb2", math_code: str = "ueb") -> list[int
             try:
                 cells = list(math_cells(seg["mathml"], math_code))
             except MathUnavailable:
-                cells = text_cells(seg.get("text") or "", code)   # degrade gracefully
+                import re as _re                                  # degrade gracefully: the math as plain text
+                cells = text_cells(seg.get("text") or _re.sub(r"<[^>]+>", "", seg["mathml"]), code)
             else:
                 if math_code == "nemeth" and has_text:
                     cells = NEMETH_OPEN + [0] + cells + [0] + NEMETH_CLOSE
