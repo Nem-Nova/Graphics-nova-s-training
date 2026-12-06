@@ -338,7 +338,9 @@ def key_reserve(fig):
              and sh["kind"] != "point"}
     pts = {sh.get("symbol") for sh in fig["shapes"] if sh["kind"] == "point" and (sh.get("meaning") or "").strip()}
     n = 2 * len(tex) + len(lines) + len(pts)
-    return max(KEY_RESERVE, LINE_PITCH * (n + 2.5)) if n else KEY_RESERVE
+    need = LINE_PITCH * (n + 2.5)
+    # A long key goes on its own page before the graphic (BANA 5.8.3.2, a facing page) rather than shrink it.
+    return max(KEY_RESERVE, need) if n and need <= 0.22 * PAGE_H else KEY_RESERVE
 
 
 def _script(ch):
@@ -501,6 +503,17 @@ class Layout:
         same size it would have full width (figures are never shrunk to share a row)."""
         num_w = self._num_w(fig)
         s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
+        if target_long_side(fig) >= 150 and self.y > self.page.top + 1 and not getattr(self.page, "closed", False):
+            # A big drawing (a map, a body, a large diagram) squeezed under text: start it on a fresh page when
+            # that makes it at least a third bigger; the text stays before it.
+            (mx, my), (Mx, My) = figure_bbox(fig)
+            bw = max(Mx - mx, 1)
+            fresh_h = PAGE_H - MARGIN - key_reserve(fig) - (MARGIN + LINE_PITCH * 1.6) - 2*FIG_PAD
+            s_fresh = min((PAGE_W - MARGIN - 6 - MARGIN - num_w - 2 * self._edge_room(fig)) / bw,
+                          target_long_side(fig) / max(bw, bh), fresh_h / bh)
+            if s_fresh > 1.33 * s_full:
+                self.new_page()
+                s_full, bh = self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)
         if ((fig.get("_solo") or fig.get("_after_heading"))
                 and len(fig.get("labels", [])) <= 12                # crowded figures keep their room
                 and not getattr(self.page, "closed", False) and self.y > self.page.top + 1):
@@ -973,7 +986,8 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                  if abs(w - sizes[i][0]) <= 0.12 * max(w, sizes[i][0]) and abs(h - sizes[i][1]) <= 0.12 * max(h, sizes[i][1])]
         if len(group) > 1:
             size = max(target_long_side({**figs[j], "_target": None}) for j in group)
-            if all(Layout._side_ok(figs[j]) for j in group) and sizes[i][0] / sizes[i][1] < 2.5:
+            if all(Layout._side_ok(figs[j]) and len(figs[j].get("labels", [])) <= 6
+                   and figs[j].get("graph_type") != "map" for j in group) and sizes[i][0] / sizes[i][1] < 2.5:
                 # (long thin figures such as number lines go one to a row anyway, at full width)
                 size = min(size, 86.0)           # two to a row, so they can be compared side by side (BANA 5.1.5)
             f["_same_size"] = size
