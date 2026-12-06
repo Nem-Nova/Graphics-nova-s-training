@@ -1421,7 +1421,7 @@ def test_prompt_caching_request_report_and_toggle(site, tmp_path):
     assert seen[-1]["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert sc["_usage"]["cache_read_input_tokens"] == 5000 and sc["_usage"]["calls"] == 1
     settings.set("prompt_cache", False)
-    ai.read_page(out, api_key="k", client=c)
+    ai.read_page(out, purpose="a different request", api_key="k", client=c)
     assert isinstance(seen[-1]["system"], str)
 
     # a job records each page's cache use; the overview reports savings and has the switch
@@ -1658,3 +1658,34 @@ def test_number_line_numbers_from_mathml_sit_below_all_kept(tmp_path):
     line_y = None
     ys = [y for x, y in p.dots]
     assert ys and min(ys) > 0
+
+
+def test_plans_repeatable_and_rules_checked(site, tmp_path):
+    """Temperature 0; an identical request reuses its plan (no new AI call); a broken rule (a 3-D view of a
+    cross-section) is sent back once and the corrected plan is used."""
+    import httpx, json as _j
+    from app import ai
+    img = os.path.join(FIX, "pythag_scan.jpg")
+    out = str(tmp_path / "p.png"); ai.prepare_image(img, out)
+    fig = {"type": "figure", "segments": [{"text": "Skin"}], "graph_type": "biology", "view": "perspective",
+           "shapes": [{"kind": "polygon", "points": [[10, 10], [200, 10], [200, 200], [10, 200]]}] * 3,
+           "labels": [{"segments": [{"text": "hair"}], "anchor": [50, 50]}]}
+    bad = {"status": "ok", "status_reason": "", "title": "T", "description": "d", "items": [fig]}
+    good = _j.loads(_j.dumps(bad)); good["items"][0]["view"] = "cross_section"
+    seen = []
+
+    def handler(req):
+        body = _j.loads(req.content); seen.append(body)
+        plan = good if len(body["messages"]) > 1 else bad
+        return httpx.Response(200, json={"stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+            "content": [{"type": "tool_use", "id": f"t{len(seen)}", "name": "submit_tactile_plan", "input": plan}]})
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    sc = ai.read_page(out, purpose="skin", api_key="k", client=c)
+    assert seen[0]["temperature"] == 0
+    assert len(seen) == 2 and "perspective" in seen[1]["messages"][-1]["content"][0]["content"]
+    assert sc["items"][0]["view"] == "cross_section"
+    sc2 = ai.read_page(out, purpose="skin", api_key="k", client=c)
+    assert len(seen) == 2 and sc2["_usage"]["plan_reused"] == 1
+    assert _j.dumps(sc2["items"]) == _j.dumps(sc["items"])
+    ai.read_page(out, purpose="skin, bigger", api_key="k", client=c)      # a different request asks again
+    assert len(seen) == 4

@@ -4,10 +4,11 @@ Calls the Claude Messages API with the image and forces a structured answer
 through a tool schema. Coordinates come back in pixels of the image we send.
 """
 from __future__ import annotations
-import base64, math, json, os, time
+import base64, logging, math, json, os, time
 import httpx
 
 API_URL = "https://api.anthropic.com/v1/messages"
+log = logging.getLogger('nova.ai')
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
 MAX_SIDE = 1568
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}   # long edge we send; coordinates are in this image's pixels
@@ -49,6 +50,8 @@ SCENE_TOOL = {
                     "graph_type": {"type": "string", "enum": GRAPH_TYPES,
                                    "description": "What kind of figure this is; it decides braille rules such as the numeric indicator."},
                     "measure": {"type": "boolean", "description": "True only if the reader must measure this drawing with a ruler or protractor."},
+                    "view": {"type": "string", "enum": ["flat", "front", "side", "top", "cross_section", "perspective"],
+                             "description": "How the drawing shows its subject. 'perspective' (a 3-D view showing more than one face) only for a geometry solid whose depth is the point (a prism, a pyramid); everything else, including cross-sections and stacks of cubes, is drawn as a flat 2-D view."},
                     "shapes": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
                         "kind": {"type": "string", "enum": ["line", "polyline", "polygon", "arrow", "ellipse", "point"]},
                         "points": {"type": "array", "items": POINT, "description": "Vertices in image pixels. For an arrow, the last point is the tip. Empty for an ellipse or point."},
@@ -251,8 +254,20 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         # The tool, instructions and house rules are identical on every call until a rule changes; cache them
         # for 5 minutes (prefix order: tools, then system), so further pages pay a small fraction for them.
         system = [{"type": "text", "text": full, "cache_control": {"type": "ephemeral"}}]
+    # Same request, same plan: an identical picture with identical settings, instructions and house rules reuses
+    # the plan made before (repeatable results, and a bad plan can be studied exactly as it was made).
+    import hashlib
+    key = hashlib.sha256(json.dumps([MODEL, PLAN_VERSION, full, text, hashlib.sha256(data.encode()).hexdigest()])
+                         .encode()).hexdigest()
+    cached = _plan_cache_get(key)
+    if cached is not None:
+        scene = validate_scene(cached, w, h)
+        scene["_usage"] = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
+                           "cache_read_input_tokens": 0, "calls": 0, "plan_reused": 1}
+        scene["_raw"] = {"stop_reason": "reused", "input": cached}
+        return scene
     body = {
-        "model": MODEL, "max_tokens": 32000, "system": system,
+        "model": MODEL, "max_tokens": 32000, "system": system, "temperature": 0,
         "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
@@ -287,6 +302,9 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         checked, first = False, None
         for attempt in range(3):
             r = post()
+            if r.status_code == 400 and "temperature" in r.text and "temperature" in body:
+                body.pop("temperature")          # a model that won't take it: carry on at its default
+                r = post()
             if r.status_code == 400 and body["tools"][0].get("strict"):
                 # strict schema rejected by the API: fall back to the plain tool rather than fail the order
                 body["tools"] = [SCENE_TOOL]
@@ -319,6 +337,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                         break
                     scene["_usage"] = used
                     scene["_raw"] = {"stop_reason": msg.get("stop_reason"), "input": block["input"]}
+                    if not plan_problems(scene):
+                        _plan_cache_put(key, block["input"])
                     return scene
             else:
                 block = None
@@ -337,6 +357,35 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     raise RuntimeError("AI did not return a plan")
 
 
+# Bump when the instructions change in a way that should make old stored plans stale (the instruction text is
+# part of the key anyway; this is for code changes that alter what a plan means).
+PLAN_VERSION = 1
+
+
+def _plan_cache_dir():
+    from app import config
+    d = os.path.join(config.DATA_DIR, "plan_cache")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _plan_cache_get(key):
+    try:
+        return json.load(open(os.path.join(_plan_cache_dir(), key + ".json")))
+    except Exception:
+        return None
+
+
+def _plan_cache_put(key, plan):
+    try:
+        path = os.path.join(_plan_cache_dir(), key + ".json")
+        tmp = path + ".tmp"
+        json.dump(plan, open(tmp, "w"))
+        os.replace(tmp, path)
+    except Exception:
+        log.warning("could not store plan", exc_info=True)
+
+
 LABELLED_TYPES = {"number_line", "coordinate_plane", "line_graph", "bar_graph", "histogram", "scatter_plot",
                   "circle_graph", "box_plot", "line_plot", "pictograph", "clock", "thermometer", "ruler", "protractor",
                   "map", "chemistry", "circuit", "physics", "biology", "flow_chart", "timeline", "table", "venn"}
@@ -347,11 +396,21 @@ def plan_problems(scene: dict) -> list[str]:
     out = []
     figs = [it for it in scene.get("items", []) if it.get("type") == "figure"]
     for n, it in enumerate(figs, 1):
+        if it.get("view") == "perspective" and it.get("graph_type") not in ("geometry", "three_d", "net"):
+            out.append(f"Figure {n} is drawn in perspective (3-D). Draw it as a flat 2-D view instead: a cross-section "
+                       "drawn as a block shows only its front face, with the layers and parts in their real shapes.")
         if it.get("kind") == "artwork" or it.get("graph_type") not in LABELLED_TYPES:
             continue
         if len(it.get("shapes", [])) >= 3 and not it.get("labels"):
             out.append(f"Figure {n} ({it.get('graph_type')}) has no labels at all. Every word, number, letter "
                        "and formula printed in or beside the drawing must be a label anchored at its place.")
+    coins = ("penny", "nickel", "dime", "quarter", "half dollar", "dollar coin")
+    for n, it in enumerate(figs, 1):
+        names = " ".join(" ".join((sg.get("text") or "") for sg in lb.get("segments", [])).lower()
+                         for lb in it.get("labels", []))
+        circles = sum(1 for sh in it.get("shapes", []) if sh.get("kind") == "ellipse")
+        if circles >= 2 and any(c in names for c in coins):
+            out.append(f"Figure {n} draws coins. Never draw coins or bills (BANA 6.4): write them in words instead.")
     return out
 
 
@@ -539,7 +598,9 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
         gt = it.get("graph_type") if it.get("graph_type") in GRAPH_TYPES else "none"
         items.append({"type": "figure", "number": _str(it.get("number"), 80) or None, "shapes": shapes,
                       "kind": kind, "labels": labels, "right_angles": ras, "graph_type": gt,
-                      "measure": it.get("measure") is True})
+                      "measure": it.get("measure") is True,
+                      "view": it.get("view") if it.get("view") in ("flat", "front", "side", "top", "cross_section",
+                                                                    "perspective") else "flat"})
     status = scene.get("status") if scene.get("status") in ("ok", "simplified", "not_workable") else "ok"
     return {"status": status, "status_reason": _str(scene.get("status_reason"), 1000),
             "declined_changes": _str(scene.get("declined_changes"), 600),
