@@ -134,6 +134,7 @@ class Page:
         self.leaders = set()
         self.grid = np.zeros((int(PAGE_H*self.RES), int(PAGE_W*self.RES)), np.uint8)
         self.bgrid = np.zeros_like(self.grid)     # braille only (for the last-resort placement over lines)
+        self.lgrid = np.zeros_like(self.grid)     # lead lines only: two lead lines never cross
         self.title = title
         self.top = MARGIN + LINE_PITCH * 1.6   # leave title line
         if title:
@@ -224,7 +225,7 @@ class Page:
                     return True
         return False
 
-    def _try_leader(self, cells, ax, ay, lengths, allow_cross=False):
+    def _try_leader(self, cells, ax, ay, lengths, allow_cross=False, cross_leaders=False):
         """Label further out, joined by a straight lead line that touches the component and stops
         3 mm short of the braille (BANA 3.4.3.5, 3.4.3.6)."""
         w, h = braille_size(cells)
@@ -244,8 +245,12 @@ class Page:
                 sx, sy = ex + vx/D*CLEAR, ey + vy/D*CLEAR
                 if not allow_cross and self._segment_hits((sx, sy), (ax, ay), ignore=(ax, ay)):
                     continue
+                if not cross_leaders and self._segment_hits((sx, sy), (ax, ay), ignore=(ax, ay), grid=self.lgrid):
+                    continue                     # crossing another lead line is never readable
                 self.place_text(cells, x, y)
                 self.add([(sx, sy), (ax, ay)], width=LEADER_W)
+                cv2.line(self.lgrid, tuple(self._px([(sx, sy)])[0]), tuple(self._px([(ax, ay)])[0]), 255,
+                         max(1, int(1.0*self.RES)))
                 self.leaders.add(len(self.strokes)-1)
                 return True
         return False
@@ -269,6 +274,12 @@ class Page:
                 self.key.append(entry)
             return False
         if self._try_over_lines(kcells, ax, ay):
+            if entry not in self.key:
+                self.key.append(entry)
+            self.over_lines = getattr(self, "over_lines", 0) + 1
+            return False
+        if self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True,
+                            cross_leaders=True):          # very crowded: better a crossing than a lost label
             if entry not in self.key:
                 self.key.append(entry)
             self.over_lines = getattr(self, "over_lines", 0) + 1
@@ -306,12 +317,13 @@ class Page:
         sym = (self.keygen or make_key)(name or "", used)
         return sym, key_cells(sym)
 
-    def _segment_hits(self, a, b, ignore=None):
+    def _segment_hits(self, a, b, ignore=None, grid=None):
+        grid = self.grid if grid is None else grid
         tmp = np.zeros_like(self.grid)
         cv2.line(tmp, tuple(self._px([a])[0]), tuple(self._px([b])[0]), 255, int(2*2.6*self.RES))
         if ignore is not None:   # the leader is allowed to arrive at its own target
             cv2.circle(tmp, tuple(self._px([ignore])[0]), int(3.5*self.RES), 0, -1)
-        return bool((tmp & self.grid).any())
+        return bool((tmp & grid).any())
 
     def qa(self):
         """Distance (mm) from every braille dot edge to the nearest drawn line edge."""

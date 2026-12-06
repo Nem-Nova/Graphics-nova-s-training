@@ -43,8 +43,10 @@ _PURE_NUMBER = _re.compile(r"^\s*[-\u2212+]?\s*\d+([.,]\d+)?\s*°?\s*$")
 
 
 # Axis values may show every other number when crowded (BANA 6.6.1.3, 6.6.2.3); never bar labels (6.6.1.3).
-THIN_AXIS_TYPES = {"coordinate_plane", "line_graph", "scatter_plot", "number_line", "thermometer", "ruler"}
+THIN_AXIS_TYPES = {"coordinate_plane", "line_graph", "scatter_plot", "number_line", "thermometer", "ruler",
+                   "box_plot", "line_plot", "histogram"}
 _MAP_KEYS = None
+CHART_TYPES = {"bar_graph", "histogram", "pictograph", "box_plot", "line_plot"}
 
 
 def map_keygen(name, used):
@@ -135,7 +137,20 @@ class Refiner:
         n = len(pts)
         edges = [(i, (i+1) % n) for i in range(n if closed else n-1)]
         fits = [self.fit(pts[a], pts[b]) for a, b in edges]
-        lines = [(f[0], f[1]) if f else None for f in fits]
+        lines = []
+        for (a, b), f in zip(edges, fits):
+            if not f:
+                lines.append(None)
+                continue
+            d = pts[b] - pts[a]
+            ang = math.degrees(math.atan2(d[1], d[0])) % 90
+            if min(ang, 90 - ang) < 0.3:
+                # The plan drew this edge exactly level or upright: keep it so, and only move it onto the ink.
+                # (Fitting its angle let nearby ink - arcs, symbols, text - tip straight lines by a few degrees.)
+                axis = np.array([1.0, 0.0]) if abs(d[0]) >= abs(d[1]) else np.array([0.0, 1.0])
+                lines.append((f[2].mean(0), axis))
+            else:
+                lines.append((f[0], f[1]))
         # right-angle marks: square the shorter leg against the longer one
         for c in right_corners:
             if not closed:
@@ -196,7 +211,9 @@ def refine_scene(scene, image_path):
             if sh["kind"] in ("line", "polyline", "polygon", "arrow"):
                 ref, dirs = R.refine_shape(sh, corners)
                 moved += sum(1 for a, b in zip(ref["points"], sh["points"]) if a != list(map(float, b)))
-                for d in dirs:
+                P = sh["points"]
+                long_edge = max((math.dist(a, b) for a, b in zip(P[:-1], P[1:])), default=0) >= 0.15 * max(R.w, R.h)
+                for d in (dirs if long_edge else []):    # only long edges say anything about page tilt
                     ang = math.degrees(math.atan2(d[1], d[0])) % 180
                     for target in (0, 90, 180):
                         if abs(ang - target) < 6:
@@ -211,7 +228,13 @@ def refine_scene(scene, image_path):
             if verts:
                 c = np.asarray(r["corner"], float)
                 r["corner"] = min(verts, key=lambda p: np.linalg.norm(np.asarray(p) - c))
-    tilt = float(np.median(tilts)) if len(tilts) >= 3 else 0.0
+    tilt = 0.0
+    if len(tilts) >= 3:
+        t = np.asarray(tilts)
+        med = float(np.median(t))
+        # A tilted scan or photo tilts every long edge the same way; a few edges caught on other ink don't agree.
+        if np.median(np.abs(t - med)) <= 0.4 and np.mean(np.abs(t - med) <= 0.8) >= 0.7:
+            tilt = med
     if abs(tilt) > 0.3:
         rotate_scene(scene, -tilt, R.w/2, R.h/2)
     return scene, {"tilt_corrected_deg": round(-tilt, 2), "vertices_snapped": moved, "edges_measured": len(tilts)}
@@ -275,8 +298,8 @@ def _detail_gap(fig):
 def target_long_side(fig):
     """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels,
     and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
-    if fig.get("_solo") or fig.get("kind") == "artwork":
-        return 186.0
+    if fig.get("_solo") or fig.get("kind") == "artwork" or fig.get("graph_type") == "map":
+        return 186.0                     # maps fill the page: outlines and borders need the size
     labels, shapes = len(fig.get("labels", [])), len(fig["shapes"])
     if labels <= 4 and shapes <= 10:
         base = float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
@@ -519,8 +542,63 @@ class Layout:
                 self._row = {"page": self.page, "top": top}
                 return
             del self.notes[n_notes:]
-        self.y = top + self._draw(self.page, fig, MARGIN, PAGE_W - MARGIN, top, s_full)
+        s_best = self._best_scale(fig, top, s_full)
+        self.y = top + self._draw(self.page, fig, MARGIN, PAGE_W - MARGIN, top, s_best)
         self._row = None
+
+    def _best_scale(self, fig, top, s_default):
+        """Try the figure at a few sizes, up to the full page width, and keep the one that writes the most
+        labels out in full (fewest 2-letter keys), then the larger one (BANA 2.17, 5.10.2: words before keys;
+        a bigger drawing reads better). The default leaves room at both sides for edge labels, which often
+        isn't needed and costs a quarter of the page width."""
+        (mx, my), (Mx, My) = figure_bbox(fig)
+        bw, bh = max(Mx - mx, 1), max(My - my, 1)
+        x_left = MARGIN + self._num_w(fig)
+        room_h = PAGE_H - MARGIN - KEY_RESERVE - top - 2*FIG_PAD
+        s_wide = min((PAGE_W - MARGIN - 6 - x_left) / bw, 186.0 / max(bw, bh), room_h / bh)
+        cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2)}
+        left = [lb for lb in fig.get("labels", []) if abs(lb["anchor"][0] - mx) < 0.06 * bw]
+        if left:
+            # Names at the left edge (bar names, row names) need room beside the drawing: keep a column for
+            # the longest one, so they can be written in full instead of keyed (BANA Example 6-12).
+            need = min(max(len(self.cells(lb["segments"])) for lb in left) * CELL_PITCH + 5, 0.55 * (PAGE_W - 2*MARGIN))
+            s_l = min((PAGE_W - MARGIN - 6 - x_left - need) / bw, s_wide)
+            cands |= {(round(s_l, 5), need), (round(s_default * 0.8, 5), 0.0)}
+            if fig.get("graph_type") in CHART_TYPES:
+                # A chart may be narrowed without shrinking its height, so each row keeps a full braille line
+                # beside it and the names still fit at the left (BANA bar graphs: one bar per braille line).
+                s_v = min(room_h / bh, 186.0 / bh, max(s_default, s_wide))
+                xr = (PAGE_W - MARGIN - 6 - x_left - need) / (bw * s_v)
+                if 0.35 <= xr < 1:
+                    cands.add((round(s_v, 5), need, round(xr, 4)))
+        min_s = 90.0 / max(bw, bh)                       # never below 9 cm on the long side
+        cands = [cd + (1.0,) if len(cd) == 2 else cd for cd in cands]
+        cands = sorted(((c, r, xr) for c, r, xr in cands if c > 0 and c >= min(min_s * (0.6 if r else 1.0), s_default)
+                        and bh * c + 2*FIG_PAD <= self.room() + 0.5), reverse=True)
+        fig.pop("_left_room", None); fig.pop("_xr", None)
+        if len(cands) <= 1:
+            return s_default
+        best = None
+        for c, r, xr in cands:
+            trial = copy.deepcopy(self.page)
+            n_notes, n_key = len(self.notes), len(trial.key)
+            fig["_left_room"], fig["_xr"] = r, xr
+            try:
+                self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, top, c)
+            except Exception:
+                del self.notes[n_notes:]
+                continue
+            bad = [n for n in self.notes[n_notes:] if "could not" in n or "on top of lines" in n]
+            cost = (len(trial.key) - n_key) + 3 * len(bad) + 2 * getattr(trial, "over_lines", 0)
+            cost += 0 if self._clear(trial) else 3
+            del self.notes[n_notes:]
+            if best is None or cost < best[0]:
+                best = (cost, c, r, xr)
+        if not best:
+            fig.pop("_left_room", None); fig.pop("_xr", None)
+            return s_default
+        fig["_left_room"], fig["_xr"] = best[2], best[3]
+        return best[1]
 
     @staticmethod
     def _clear(page):
@@ -553,9 +631,10 @@ class Layout:
             top += LINE_PITCH                    # number on its own line, figure below it
             fig_h += LINE_PITCH
         # BANA 2.7: at the left margin, not centred (a little room is kept for labels on the left edge)
-        ox = x_left + min((avail_w - bw*s) / 2, 18.0)
+        sx = s * (fig.get("_xr") or 1.0)          # charts may be narrowed without changing their height
+        ox = x_left + max(min((avail_w - bw*sx) / 2, 18.0), fig.get("_left_room") or 0.0)
         oy = top + pad
-        T = lambda pt: (ox + (pt[0]-mx)*s, oy + (pt[1]-my)*s)
+        T = lambda pt: (ox + (pt[0]-mx)*sx, oy + (pt[1]-my)*s)
         textured = []          # (outline in mm, texture, meaning): filled after labels are placed
         points = []            # point symbols: drawn after lines so their blank space can cut them
         kinds = {sh.get("symbol") or "filled_circle" for sh in fig["shapes"] if sh["kind"] == "point"}
@@ -574,7 +653,7 @@ class Layout:
                     points.append((T(c), sh.get("symbol") or "filled_circle", meaning))
                 continue
             if sh["kind"] == "ellipse":
-                (cx, cy) = T(sh["center"]); rx, ry = sh["radius"][0]*s, sh["radius"][1]*s
+                (cx, cy) = T(sh["center"]); rx, ry = sh["radius"][0]*sx, sh["radius"][1]*s
                 fill = sh.get("filled", False) and math.pi*rx*ry < 150 and not tex
                 outline = ellipse_pts(cx, cy, rx, ry)
                 p.add(outline, w, closed=True, fill=fill, dash=dash)
@@ -669,8 +748,10 @@ class Layout:
         """Labels to place. On crowded graph axes, keep every 2nd (or 3rd...) number, keeping 0 where it is
         shown, so the values can sit beside their ticks instead of going into a key (BANA 6.6.1.3)."""
         labels = list(fig.get("labels", []))
-        if fig.get("graph_type") not in THIN_AXIS_TYPES:
+        gt = fig.get("graph_type")
+        if gt not in THIN_AXIS_TYPES and gt not in ("bar_graph", "pictograph"):
             return labels
+        value_axis_only = gt not in THIN_AXIS_TYPES     # bar graphs: only a value scale starting at 0, never bar names
         nums = []
         for i, lb in enumerate(labels):
             plain = " ".join((sg.get("text") or "") for sg in lb["segments"]).strip()
@@ -695,19 +776,55 @@ class Layout:
                 if spacing <= 0:
                     continue
                 need = (max(t[3] for t in g) * CELL_PITCH + 4.8) if axis == 0 else 9.5
-                step = 1
-                while spacing * step < need and step < 5:
-                    step += 1
-                if step == 1:
+                if spacing >= need:
                     continue
-                zero = next((k for k, t in enumerate(g) if t[4].strip("° ") in ("0", "0.0")), 0)
-                for k, t in enumerate(g):
-                    if (k - zero) % step:
-                        drop.add(t[0])
+                if value_axis_only and not any(t[4].strip("° ") in ("0", "0.0") for t in g):
+                    continue
+                kept = self._nice_values(g, spacing, need)
+                if kept is None:
+                    step = 1
+                    while spacing * step < need and step < 5:
+                        step += 1
+                    zero = next((k for k, t in enumerate(g) if t[4].strip("° ") in ("0", "0.0")), 0)
+                    kept = {t[0] for k, t in enumerate(g) if (k - zero) % step == 0}
+                drop |= {t[0] for t in g if t[0] not in kept}
         if drop:
-            self.notes.append("Some numbers on a crowded graph axis are left out (every other one), as the "
-                              "braille standards allow, so the rest can sit right beside their marks.")
+            self.notes.append("Some numbers on a crowded graph axis are left out (the scale shows round numbers "
+                              "at even steps), as the braille standards allow, so the rest can sit right beside "
+                              "their marks.")
         return [lb for i, lb in enumerate(labels) if i not in drop]
+
+    @staticmethod
+    def _nice_values(g, spacing, need):
+        """For evenly spaced numbers, keep round values at a round step (every 2, 5, 10, 20, 25, 50 ... units),
+        the way BANA labels a crowded scale (Example 6-26 labels every 5). None if the numbers aren't a plain
+        even scale."""
+        try:
+            vals = [float(t[4].replace("\u2212", "-").replace("°", "").replace(",", ".").replace(" ", "")) for t in g]
+        except ValueError:
+            return None
+        d = [b - a for a, b in zip(vals[:-1], vals[1:])]
+        if not d or min(d) <= 0:
+            return None
+        unit = sorted(d)[len(d) // 2]
+        if any(abs(x - unit) > 1e-6 * max(1, abs(unit)) and abs(x / unit - round(x / unit)) > 1e-6 for x in d):
+            return None
+        for mult in (1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+            step = unit * mult
+            if spacing * mult < need:
+                continue
+            kept = {t[0] for t, v in zip(g, vals) if abs(v / step - round(v / step)) < 1e-6}
+            if float(mult).is_integer() and mult > 1:
+                # Every mult-th number from the first one, when that keeps both ends of the scale and the
+                # round-number choice doesn't (70, 90 ... 150 rather than 80, 100 ... 140).
+                m = int(mult)
+                ends = {t[0] for k, t in enumerate(g) if k % m == 0}
+                if (len(g) - 1) % m == 0 and not ({g[0][0], g[-1][0]} <= kept) and \
+                        not any(abs(v) < 1e-9 for v in vals):
+                    kept = ends
+            if len(kept) >= 2:
+                return kept
+        return None
 
     @staticmethod
     def _side_ok(fig):

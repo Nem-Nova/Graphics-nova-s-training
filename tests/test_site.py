@@ -1374,7 +1374,7 @@ def test_bana_crowded_axis_thinned_and_map_keys(tmp_path):
               {"kind": "line", "points": [[0, 0], [0, 300]], "weight": "main", "style": "solid"}]
     labels = [{"segments": [{"text": str(1990 + k)}], "anchor": [k * 20, 300]} for k in range(20)]
     r, lay = _render({"title": "Years", "items": [_fig(shapes, labels, graph_type="line_graph")]}, tmp_path)
-    assert any("every other one" in n for n in r["notes"])
+    assert any("round numbers" in n for n in r["notes"])
     from app.convert import map_keygen
     assert map_keygen("New York", set()) == "ny" and map_keygen("Quebec", set()) == "qc"
     assert map_keygen("Brazil", set()) == "br" and map_keygen("Gondor", set()) != ""
@@ -1570,3 +1570,54 @@ def test_change_requests_cannot_add_lots_of_new_content(site, monkeypatch):
     jobs.process(oid)
     assert "didn't add the story" in db.one("SELECT notes FROM orders WHERE id=?", oid)["notes"]
     assert jobs.content_size({"items": [{"segments": [{"mathml": "<math><mn>65</mn></math>"}]}]}) == 2
+
+
+def test_axis_thinning_keeps_round_numbers_and_print_scale(tmp_path):
+    """BANA 6-26: a crowded scale keeps round values at an even step; a scale print already thinned
+    (-4, -2, 0, 2, 4) keeps every number when it fits."""
+    from app.convert import Layout
+    lay = Layout("t", "ueb2", "ueb")
+    g = [(k, 10.0 * k, 0, 3, str(68 + k)) for k in range(28)]
+    kept = Layout._nice_values(g, 6.0, 20.0)
+    assert {68 + k for k in kept} == {70, 75, 80, 85, 90, 95}
+    g = [(k, 20.0 * k, 0, 3, str(70 + 10 * k)) for k in range(9)]       # 70 ... 150 by 10
+    kept = Layout._nice_values(g, 18.0, 23.0)
+    assert {70 + 10 * k for k in kept} == {70, 90, 110, 130, 150}       # keeps both ends
+    shapes = [{"kind": "line", "points": [[0, 50], [1000, 50]], "weight": "main", "style": "solid"}]
+    labels = [{"segments": [{"text": str(v)}], "anchor": [500 + v * 100, 50]} for v in (-4, -2, 0, 2, 4)]
+    r, _ = _render({"title": "", "items": [_fig(shapes, labels, graph_type="number_line")]}, tmp_path)
+    assert not any("round numbers" in n for n in r["notes"])
+
+
+def test_tilt_corrected_only_for_a_really_tilted_page(tmp_path):
+    """A photographed page tilted 3 degrees is straightened; a clean diagram whose straight lines sit near
+    arcs and symbols is never tipped (a skip-counting line came out 2.8 degrees off before)."""
+    import cv2, numpy as np, math
+    from app.convert import refine_scene
+    a = math.radians(3)
+    rot = lambda x, y: [600 + (x - 600) * math.cos(a) - (y - 400) * math.sin(a),
+                        400 + (x - 600) * math.sin(a) + (y - 400) * math.cos(a)]
+    img = np.full((800, 1200, 3), 255, np.uint8)
+    rect = [rot(200, 200), rot(1000, 200), rot(1000, 600), rot(200, 600)]
+    cv2.polylines(img, [np.array(rect, np.int32)], True, (0, 0, 0), 4)
+    path = str(tmp_path / "tilt.png"); cv2.imwrite(path, img)
+    scene = {"items": [{"type": "figure", "shapes": [{"kind": "polygon", "points": rect}], "labels": [],
+                        "right_angles": []}]}
+    _, rep = refine_scene(scene, path)
+    assert abs(abs(rep["tilt_corrected_deg"]) - 3) < 0.6
+    img = np.full((400, 1200, 3), 255, np.uint8)
+    cv2.line(img, (50, 300), (1150, 300), (0, 0, 0), 4)
+    for k in range(5):                                     # jump arcs sitting on the line
+        cv2.ellipse(img, (250 + 150 * k, 300), (75, 70), 0, 180, 360, (0, 0, 0), 4)
+    for k in range(10):
+        cv2.line(img, (100 + 110 * k, 285), (100 + 110 * k, 315), (0, 0, 0), 3)
+    path = str(tmp_path / "flat.png"); cv2.imwrite(path, img)
+    shapes = [{"kind": "line", "points": [[50, 300], [1150, 300]]}] + \
+             [{"kind": "line", "points": [[100 + 110 * k, 285], [100 + 110 * k, 315]]} for k in range(10)] + \
+             [{"kind": "polyline", "points": [[175 + 150 * k, 300], [250 + 150 * k, 230], [325 + 150 * k, 300]]}
+              for k in range(5)]
+    scene = {"items": [{"type": "figure", "shapes": shapes, "labels": [], "right_angles": []}]}
+    out, rep = refine_scene(scene, path)
+    assert rep["tilt_corrected_deg"] == 0
+    (x0, y0), (x1, y1) = out["items"][0]["shapes"][0]["points"]
+    assert abs(y1 - y0) < 0.5                              # the number line stays level

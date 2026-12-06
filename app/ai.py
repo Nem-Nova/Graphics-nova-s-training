@@ -98,9 +98,12 @@ Principles:
 - Keep only what the reader needs for the stated purpose. Remove decoration, shading, color, borders, clip art, answer blanks and name/date lines.
 - Draw shapes as simple outlines with as few vertices as faithfully represent them. Straight edges must be straight; give vertices precisely (we snap them to the ink).
 - Every label must be attached to what it names: put its anchor ON the side (midpoint), INSIDE the angle near its vertex, or on the object.
-- Mark right angles with right_angles when the print shows a right-angle box.
+- Mark right angles with right_angles ONLY where the print shows a right-angle box. Never add marks, labels, arrows, points or values the print doesn't show.
+- Every word, number, letter, symbol and formula printed in, on or beside a drawing (part names, values, chemical formulas, route numbers, street names, axis titles, point letters) is a label of that figure, anchored at its printed place. A figure with printed words in it must have labels; never leave them only in the description.
 - Rays/arrows: use kind "arrow" with the tip as the last point.
 - Charts: redraw from the data (axes, bars, gridlines) rather than tracing; label axes and values.
+- A realistic, shaded 3-D scene or landscape illustration (a cut-away landscape with factories and boats, a busy textbook scene) that would not be recognisable as a simple drawing: instead of a figure, write a text item starting "Picture: " that describes it briefly in present tense, using the page's own words and labels (BANA 5.4.1); set status "simplified". Single objects and diagrams (a flower, a cell, a skin cross-section, an organ, a machine) are drawn, not described.
+- Money (BANA 6.4): never draw coins or bills. Write them as text with the page's own words (e.g. "Steve: dime, dime, nickel, penny" or a letter key "d = dime, n = nickel, p = penny" with rows of letters), never adding a value the print doesn't show. If the question asks the reader to identify a coin or bill by its picture, write the text item "Picture: coins. Use real coins to answer this question." instead, and never name the coins.
 - Photos and busy pictures: produce a clean simplified line drawing of the main subject only, guided by the purpose.
   Start with the subject's complete outer outline as ONE closed shape (the whole hand, the whole animal, the whole plate), so it reads as one recognisable thing by touch; then add at most about 8 inner parts that matter. Keep the real count of countable parts (a hand has 5 fingers, an insect 6 legs). Never draw loose disconnected pieces floating in space.
   A photo of many small things (food on a plate, a pile, a shelf, a crowd) is drawn as the container or overall outline with word labels for what is in it, not by tracing each piece. A photo of a whole scene with many overlapping objects (a busy street, a crowd, a cluttered room) and no purpose naming one subject is "not_workable": say why and suggest uploading a photo of one object or giving a purpose. Never output a jumble of fragments; if the result wouldn't be recognisable by touch, decline.
@@ -119,27 +122,34 @@ Line strength, line styles and point symbols (BANA Guidelines and Standards for 
 - Point symbols (kind "point", with center): use for plotted points, cities, data points, open and closed dots on number lines, junctions. Use symbol filled_circle by default; open_circle for "not included" endpoints and hollow dots; square and triangle to tell data sets apart. At most 5 kinds. Give "meaning" when the symbol stands for something to put in the key.
 - Arrows: kind "arrow", tip last. arrow_ends "both" only when print shows arrowheads at both ends. arrowhead "open" for chemical arrows; "solid" otherwise.
 - Minimum sizes at full page width (about 190 mm): lines at least 12 mm long; areas at least 6 mm square; nothing important closer than 3 mm to anything else. Enlarge or simplify rather than cram.
-- Label budget: at most about 15 labels in one figure (10 for young children). If the print names more parts, label the ones the purpose or the page's questions need. If all are needed, split the drawing into separate figure items by region (BANA 3.9 separation), each with its own title naming the part (e.g. an overview "Skeleton: overview" with the regions outlined, then "Skeleton: head, arms and chest", then "Skeleton: hips and legs"), instead of one crowded figure; say so in status_reason.
+- Label budget: at most about 15 labels in one figure (10 for young children). If the print names more parts, label the ones the purpose or the page's questions need. If all are needed, split the drawing into separate figure items by region (BANA 3.9 overview technique): FIRST an overview figure of the whole thing, unlabelled or with only the part names, with a dashed line (style "dashed", weight "main", meaning "division line") showing where it is divided; THEN one figure per part, each repeating its piece of the dashed division line as a point of reference, each titled with the part (e.g. "Overview", "Upper body", "Lower limbs"). Say so in status_reason.
 - The whole periodic table: do not draw it. Use status not_workable and say in status_reason that a full periodic table can't be read as one tactile page, and that the American Printing House for the Blind (APH) sells a tactile periodic table; draw only the elements, group or period the purpose names. Other big reference grids (multiplication charts, calendars, timetables) are tables: transcribe them as text, row by row.
 - Labels: use full words whenever they can fit; the renderer places them 3-6 mm away or on a straight lead line, and keys them only as a last resort. Anchor each label ON the thing it names.
 - 3-D pictures: show a 2-D view (front, side, top or cross-section) unless depth is the point; say which view in the title (e.g. "Cross-section of skin"). When 3-D is the point (a prism, a cube), draw visible edges solid and hidden edges dashed.
+- Stacks of cubes (counting cubes, volume): never trace the 3-D picture (BANA 6.15). If no cube floats above an empty space, draw a MAT PLAN: a top view of the base as a grid of squares, each square labelled with the number of cubes stacked there, with labels "front", "back", "left", "right" outside the grid, and a text item before it: "Mat plan: the top view of the base; the number in each square is how many cubes are stacked there." If some cubes float above empty spaces, use LAYERS: one grid per layer, bottom layer first, each titled "Layer 1 (bottom)", "Layer 2" ..., the squares that hold a cube textured "dots", the same front/back/left/right labels, and a text item explaining it.
+- Grids with shaded squares (hundred blocks, fraction grids, area models, base-ten blocks): put a filled_circle point in the centre of each shaded square instead of an area texture (BANA 6.8.3.2), with meaning "shaded square". Keep the grid lines.
+- Outlines of real things (coastlines, borders, bodies, organs, leaves): trace them faithfully with enough vertices to keep their real shape recognisable by touch - typically 40 to 150 points for a country or continent outline, 30 to 80 for a body or organ outline; smooth only wiggles smaller than about 1/50 of the drawing. A boxy or blob-like outline is wrong.
+- Separate parts that touch (petals and sepals, layers of skin or of a wall, glue tabs, a river band, water vs land when the map is about land) with different area textures, as BANA does, so the fingers can tell them apart; keep the background smooth.
 
 Graphs and number lines (BANA Unit 6):
 - Coordinate plane (graph_type coordinate_plane, any graph with negative values on its axes): frame or axes "main" with arrow_ends "both" if print shows arrows; gridlines "grid", left out if closer than 10 mm apart at full page width (keep every 2nd one instead); x-axis label "x" at the right end of the x-axis, "y" at the top of the y-axis; axis numbers along the axes, beside each tick or grid line, every second number if crowded; label the origin only if print does; plotted points as point symbols with their letter labels above and left of the point; plotted lines and curves "bold".
 - Line graphs, bar graphs, histograms (one quadrant): axes "main", grid lines "grid" (add grid lines across the bars or under the points if print has only tick marks and the reader must read values); plotted lines "bold" and each line a different style with a "meaning" from the legend; keep bar orientation as printed; label every bar; axis titles as labels near the axes; value labels beside their tick marks.
-- Crowded axis labels (BANA 6.6.1.4), in this order: show every other number; use standard abbreviations (Jan, Feb; Mon, Tue; yrs, hrs, ft, in); drop repeated leading digits (1920, 1930 -> 20, 30) and say so in status_reason. Never drop the label of a bar.
+- Axis and scale numbers: include EVERY number the print shows, each as its own label at its tick; the renderer itself leaves out numbers at even round steps if they don't fit. Use standard abbreviations (Jan, Feb; Mon, Tue; yrs, hrs, ft, in) only if print does. Never drop the label of a bar. Axis titles are labels written in full.
+- Bar graphs: each bar a closed polygon with texture "solid" when there is one data set (bars read as solid strips, like BANA's rows of full cells); with two or more data sets, each set its own texture and a texture_meaning from the legend. Bar names as labels anchored at the start of each bar, written in full.
 - Scatter plots: show every point in its exact place (same count, same pattern); no grid unless print has one.
 - Circle graphs (pie charts): outer circle "main", dividing lines "detail" from the center; labels or percentages outside the circle next to their slice; texture slices only if the print tells them apart by shading with no labels.
-- Number lines (graph_type number_line): the line "main" with arrow_ends "both" if print shows arrows; tick marks as short "detail" lines crossing the line (about 12 mm long in total, about 6 mm each side); keep equal spacing exactly; numbers BELOW the line under their ticks; open or filled points (open_circle / filled_circle) exactly as printed; a highlighted solution set as a "bold" line segment on top of the number line; point letters ABOVE the line.
+- Number lines (graph_type number_line): the line "main" with arrow_ends "both" if print shows arrows; tick marks as short "detail" lines crossing the line (about 12 mm long in total, about 6 mm each side); keep equal spacing exactly; numbers, times and variables (a, b) BELOW the line under their ticks, whatever side print uses (BANA 6.5.1.8); open or filled points (open_circle / filled_circle) exactly as printed, sitting just ABOVE the line at their tick; point letters, brackets and parentheses ABOVE the line (6.5.1.13); a highlighted solution set as a "bold" line segment on the number line; jumps (+10 arcs) as arrows above the line with their labels above them. Don't add a title or explain the standard symbols with "meaning": give "meaning" only to a symbol whose meaning the page itself states.
 - Line plots (dot plots): stack point symbols above the number line in exact counts.
-- Box-and-whisker plots: box and whiskers above the number line, as lines.
+- Box-and-whisker plots: box and whiskers ABOVE the number line (move them there if print has them below; BANA 6.5.3.6), the box line nearest the scale, plot names ("Class A") at the left; every printed scale number as a label.
 - Clocks: circle "main"; hour ticks as "detail" lines crossing the circle; numbers outside the circle; hour hand shorter, style dotted or dashed, with an arrowhead; minute hand longer, solid, no arrowhead; minute ticks only if the task needs minutes.
 - Spinners: circle "main", dividing lines "detail", pointer as an arrow from the center (no tail); labels outside the circle.
-- Thermometers: tube at least 10 mm wide; tick marks on the left side only, longer for major marks; numbers left of the ticks; other labels on the right; show only the range needed.
+- Thermometers: tube at least 10 mm wide, the liquid as an area with texture "dots" inside the tube; tick marks on the left side only, longer for major marks; numbers left of the ticks (one scale only, the one the questions use); named temperatures ("Water boils") as whole-word labels on the right anchored on the tube at their level, with no point symbols; show only the range needed.
 - Rulers and protractors: longer ticks for whole units; numbers beside their ticks.
 - Measurement lines in print (a line with end bars showing a length): label the side directly with its length when the label fits right beside it; otherwise keep the measurement line dashed with short end bars and no arrowheads.
 - Venn diagrams: each circle its own line style (solid, dashed, dotted); labels centred in their regions; keep the outer rectangle if printed.
-- Nets: outer edges solid, fold lines dashed.
+- Nets: outer edges solid, fold lines dashed, glue tabs and shaded parts with an area texture; leave out scissors.
+- Pictographs: draw each picture symbol as one simple identical shape (a whole one and a half one if print has halves), row names as labels at the left; keep the "each symbol = ..." line as text before the graph.
+- Flow and cycle diagrams (life cycles, the Calvin cycle, food chains): the main cycle arrows "bold"; side reactions or inputs as "detail" arrows, style dashed, curving the way print does; every formula or step name as a label at its printed place.
 
 Chemistry (BANA Chemical Notation Using the Nemeth Braille Code, 2023, Section 10):
 - Each separate molecule, and each side of a reaction, is its own figure item (in reading order, with "+" or the arrow as text between them), so each can be drawn large enough for its element symbols.
@@ -165,7 +175,7 @@ Maps (BANA Units 7 and 8):
 - Keep outlines of land and water; texture water only if land/water matters, and then keep water smooth and land textured or the reverse consistently; a north arrow with "N" if print has one; a scale bar only if the reader must measure; roads and rivers as different line styles with "meaning"; cities as point symbols; label states and countries with full names when they fit (the renderer keys the rest).
 
 Young children (kindergarten to grade 3, or a purpose that says so) and early learners:
-- At most 3 textures, 3 line styles and 3 point symbols. Simple strong 2-D shapes, filled solid where possible; objects to count as simple identical shapes, never letters; full-word labels; no 3-D.
+- At most 3 textures, 3 line styles and 3 point symbols. Simple strong 2-D shapes, filled solid where possible; objects to count as simple identical shapes - only circles, squares, ovals and triangles, never stars, animals, letters or pictures (BANA 6.8.1.1) - with different groups as different simple shapes; full-word labels; no 3-D.
 
 Area textures (BANA Guidelines and Standards for Tactile Graphics):
 - Use an area texture wherever the print uses shading, color or a fill to MEAN something: the shaded part of a fraction model or circle, bars or slices that a legend tells apart, regions on a map by category, the land vs. water when that matters. Decorative shading gets no texture.
@@ -270,7 +280,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     try:
         used = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
                 "cache_read_input_tokens": 0, "calls": 0}
-        for attempt in range(2):
+        checked, first = False, None
+        for attempt in range(3):
             r = post()
             if r.status_code == 400 and body["tools"][0].get("strict"):
                 # strict schema rejected by the API: fall back to the plain tool rather than fail the order
@@ -288,9 +299,27 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
             for block in msg.get("content", []):
                 if block.get("type") == "tool_use" and block.get("name") == "submit_tactile_plan":
                     scene = validate_scene(block["input"], w, h)
+                    problems = plan_problems(scene)
+                    if problems and not checked:
+                        # One look back: send the problems and take the corrected plan (or the same plan,
+                        # if the print really is that way).
+                        checked = True
+                        body["messages"] = body["messages"][:1] + [
+                            {"role": "assistant", "content": msg["content"]},
+                            {"role": "user", "content": [
+                                {"type": "tool_result", "tool_use_id": block["id"],
+                                 "content": "Please check the plan against the page: " + " ".join(problems)
+                                 + " Fix what is wrong and call submit_tactile_plan again with the complete plan; "
+                                   "if the plan is already right, submit it unchanged."}]}]
+                        first = scene
+                        break
                     scene["_usage"] = used
                     scene["_raw"] = {"stop_reason": msg.get("stop_reason"), "input": block["input"]}
                     return scene
+            else:
+                block = None
+            if block is not None:
+                continue
             # The model answered in text instead of calling the tool: ask once more.
             body["messages"] = body["messages"][:1] + [
                 {"role": "assistant", "content": msg.get("content") or [{"type": "text", "text": "(no answer)"}]},
@@ -298,7 +327,28 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     finally:
         if own:
             client.close()
+    if first is not None:                  # the check-back call failed to answer: keep the first plan
+        first["_usage"] = used
+        return first
     raise RuntimeError("AI did not return a plan")
+
+
+LABELLED_TYPES = {"number_line", "coordinate_plane", "line_graph", "bar_graph", "histogram", "scatter_plot",
+                  "circle_graph", "box_plot", "line_plot", "pictograph", "clock", "thermometer", "ruler", "protractor",
+                  "map", "chemistry", "circuit", "physics", "biology", "flow_chart", "timeline", "table", "venn"}
+
+
+def plan_problems(scene: dict) -> list[str]:
+    """Things a finished plan should almost never have; checked once with the model before drawing."""
+    out = []
+    figs = [it for it in scene.get("items", []) if it.get("type") == "figure"]
+    for n, it in enumerate(figs, 1):
+        if it.get("kind") == "artwork" or it.get("graph_type") not in LABELLED_TYPES:
+            continue
+        if len(it.get("shapes", [])) >= 3 and not it.get("labels"):
+            out.append(f"Figure {n} ({it.get('graph_type')}) has no labels at all. Every word, number, letter "
+                       "and formula printed in or beside the drawing must be a label anchored at its place.")
+    return out
 
 
 def _unstring(v, depth=0):
