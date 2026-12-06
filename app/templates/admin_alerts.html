@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Admin: phone alerts{% endblock %}
+{% block main %}
+<h1>Phone alerts</h1>
+{% include "_admin_nav.html" %}
+<p>Alerts come through the Pushover app on your phone, each kind with its own sound: a normal sound for new uploads, change requests and mailed-copy messages; a happy one for payments; an angry one, which also gets past quiet hours, when an order fails.</p>
+<p>Phone alerts are <strong>{{ 'set up' if configured else 'not set up yet' }}</strong>.</p>
+
+<h2>Pushover keys</h2>
+<p>From pushover.net: your User Key is on the main page after you log in. The API Token comes from creating an application there (name it Nova Graphics). Each is 30 letters and numbers.</p>
+<form method="post" action="/admin/alerts" autocomplete="off">
+  <input type="hidden" name="action" value="keys">
+  <label for="po-user">User Key</label>
+  <input type="password" id="po-user" name="user" maxlength="40" autocomplete="off">
+  <label for="po-token">API Token</label>
+  <input type="password" id="po-token" name="token" maxlength="40" autocomplete="off">
+  <button type="submit">Save keys</button>
+</form>
+{% if configured %}
+<form method="post" action="/admin/alerts"><input type="hidden" name="action" value="remove_keys"><button type="submit">Remove keys and stop alerts</button></form>
+{% endif %}
+
+<h2>Which alerts, and their sounds</h2>
+<form method="post" action="/admin/alerts">
+  <input type="hidden" name="action" value="settings">
+  {% for e in events %}
+  <fieldset>
+    <legend>{{ e.name }}</legend>
+    <div class="choice"><input type="checkbox" id="on-{{ e.key }}" name="on_{{ e.key }}" value="1"{{ ' checked' if e.on }}><label for="on-{{ e.key }}">Send this alert</label></div>
+    <label for="snd-{{ e.key }}">Sound</label>
+    <select id="snd-{{ e.key }}" name="sound_{{ e.key }}">{% for s in sounds %}<option value="{{ s }}"{{ ' selected' if s == e.sound }}>{{ s }}</option>{% endfor %}</select>
+  </fieldset>
+  {% endfor %}
+  <div class="choice"><input type="checkbox" id="test-orders" name="test_orders" value="1"{{ ' checked' if test_orders }}><label for="test-orders">Also alert for test orders</label></div>
+  <button type="submit">Save alert settings</button>
+</form>
+
+<h2>Send a test</h2>
+<form method="post" action="/admin/alerts">
+  {% for e in events %}<button type="submit" name="action" value="test_{{ e.key }}">Test: {{ e.name }} ({{ e.sound }})</button> {% endfor %}
+</form>
+{% endblock %}

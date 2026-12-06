@@ -80,8 +80,8 @@ def site(tmp_path, monkeypatch):
 
 
 def upload(client, files, purpose="find the missing side", code="ueb2", math="ueb", email="teacher@school.org", rights="yes",
-           test_key=""):
-    data = {"email": email, "purpose": purpose, "code": code, "math_code": math, "test_key": test_key}
+           test_key="", name=""):
+    data = {"email": email, "purpose": purpose, "code": code, "math_code": math, "test_key": test_key, "name": name}
     if rights:
         data["rights"] = rights
     return client.post("/order", data=data, files=[("files", (os.path.basename(f), open(f, "rb"))) for f in files],
@@ -1487,3 +1487,46 @@ def test_house_rules_learned_with_approval(site, tmp_path):
                  rules=db.active_rules())
     sys_text = seen[-1]["system"][0]["text"] if isinstance(seen[-1]["system"], list) else seen[-1]["system"]
     assert sys_text.endswith("- Label graph axes with full words, never single letters.") and "house rule wins" in sys_text
+
+
+def test_phone_alerts_sounds_per_event(site, monkeypatch):
+    from app import notify, settings
+    client, jobs, calls, db = site
+    sent = []
+    monkeypatch.setattr(notify, "_post", lambda d: sent.append(d))
+    # not set up: nothing sent
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    assert sent == []
+    A = "/admin/alerts"
+    assert "err=" in _admin_post(client, A, action="keys", user="short", token="x").headers["location"]
+    _admin_post(client, A, action="keys", user="u" * 30, token="a" * 30)
+    assert notify.configured()
+    oid, t = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")], name="Jo"))
+    assert sent[-1]["sound"] == "pushover" and oid in sent[-1]["message"] and "from Jo" in sent[-1]["message"]
+    assert sent[-1]["url"].endswith(f"/admin/order/{oid}") and sent[-1]["user"] == "u" * 30
+    jobs.process(oid)
+    client.post(f"/o/{oid}/revise?t={t}", data={"feedback": "bigger labels"}, headers={"origin": "https://graphics.test"})
+    assert sent[-1]["title"] == "Change request" and sent[-1]["sound"] == "pushover"
+    jobs.process(oid)
+    # paid with a page pack: happy sound
+    _admin_post(client, "/admin/packs/create", email="jo@x.org", pages="10")
+    code = db.one("SELECT code FROM packs WHERE email='jo@x.org'")["code"]
+    client.post(f"/o/{oid}/pay/pack?t={t}", data={"pack_code": code}, headers={"origin": "https://graphics.test"})
+    assert sent[-1]["sound"] == "cashregister" and "paid" in sent[-1]["message"]
+    # a failure: angry sound, high priority
+    oid2, t2 = ids(upload(client, [os.path.join(FIX, "pythag_scan.jpg")]))
+    def boom(*a, **k): raise RuntimeError("x")
+    monkeypatch.setattr(jobs, "process", boom)
+    jobs._run(oid2)
+    assert sent[-1]["sound"] == "siren" and sent[-1]["priority"] == 1 and oid2 in sent[-1]["message"]
+    assert db.one("SELECT status FROM orders WHERE id=?", oid2)["status"] == "failed"
+    # settings: change a sound, turn an alert off, test button
+    _admin_post(client, A, action="settings", sound_new="bike", on_new="1", sound_paid="magic", on_paid="1",
+                sound_failed="siren")
+    assert notify.sound_for("new") == "bike" and not notify.enabled("failed")
+    r = _admin_post(client, A, action="test_failed")
+    assert sent[-1]["sound"] == "siren" and sent[-1]["priority"] == 1 and sent[-1]["title"].startswith("Test")
+    page_ = client.get(A, auth=("nem", "testpass")).text
+    assert "set up" in page_ and "u" * 30 not in page_ and "a" * 30 not in page_       # keys never shown back
+    _admin_post(client, A, action="remove_keys")
+    assert not notify.configured()

@@ -2,7 +2,7 @@
 import json, os
 from app import config
 
-DEFAULTS = {"prompt_cache": True}
+DEFAULTS = {"prompt_cache": True, "alert_test_orders": False}
 
 
 def _path():
@@ -25,3 +25,7 @@ def set(name, value):
     tmp = _path() + ".tmp"
     json.dump(data, open(tmp, "w"))
     os.replace(tmp, _path())
+    try:
+        os.chmod(_path(), 0o600)        # holds the Pushover keys
+    except OSError:
+        pass

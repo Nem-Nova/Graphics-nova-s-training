@@ -1001,3 +1001,56 @@ def rules_action(action: str = Form(""), rid: str = Form(""), text: str = Form("
         admin_log("rules", str(r["id"]), "house rule deleted")
         return back(url, "Rule deleted.")
     return back(url, err="Choose what to do with the rule.")
+
+
+# ------------------------------------------------------------------ phone alerts (Pushover)
+@router.get("/alerts", response_class=HTMLResponse)
+def alerts_page(request: Request, msg: str = "", err: str = ""):
+    from app import notify
+    events = [{"key": k, "name": v[0], "sound": notify.sound_for(k), "on": notify.enabled(k)}
+              for k, v in notify.EVENTS.items()]
+    return page(request, "admin_alerts.html", msg=msg, err=err, events=events, sounds=notify.SOUNDS,
+                configured=notify.configured(), test_orders=bool(settings.get("alert_test_orders")))
+
+
+@router.post("/alerts")
+async def alerts_save(request: Request):
+    from app import notify
+    form = await request.form()
+    action = form.get("action", "")
+    if action == "keys":
+        user, token = (form.get("user") or "").strip(), (form.get("token") or "").strip()
+        ok = lambda v: len(v) == 30 and v.isalnum()
+        if not (ok(user) and ok(token)):
+            return back("/admin/alerts", err="Pushover keys are 30 letters and numbers each. Copy them again from "
+                                             "pushover.net (your User Key, and the API Token of the app you made).")
+        settings.set("pushover_user", user)
+        settings.set("pushover_token", token)
+        admin_log("settings", "", "Pushover keys saved")
+        return back("/admin/alerts", "Keys saved. Send a test alert below to check your phone.")
+    if action == "remove_keys":
+        settings.set("pushover_user", None)
+        settings.set("pushover_token", None)
+        admin_log("settings", "", "Pushover keys removed")
+        return back("/admin/alerts", "Keys removed. No more phone alerts will be sent.")
+    if action == "settings":
+        for k in notify.EVENTS:
+            snd = form.get(f"sound_{k}")
+            if snd in notify.SOUNDS:
+                settings.set(f"alert_sound_{k}", snd)
+            settings.set(f"alert_on_{k}", form.get(f"on_{k}") == "1")
+        settings.set("alert_test_orders", form.get("test_orders") == "1")
+        admin_log("settings", "", "phone alert settings changed")
+        return back("/admin/alerts", "Alert settings saved.")
+    if action.startswith("test_"):
+        ev = action[5:]
+        if ev not in notify.EVENTS:
+            return back("/admin/alerts", err="Choose which alert to test.")
+        if not notify.configured():
+            return back("/admin/alerts", err="Save your Pushover keys first.")
+        samples = {"new": "Test: new order 1a2b3c: 2 pages.", "paid": "Test: order 1a2b3c paid: $10.00 by PayPal.",
+                   "failed": "Test: order 1a2b3c failed to convert."}
+        notify.send(ev, samples[ev], title="Test: " + notify.EVENTS[ev][0], force=True)
+        return back("/admin/alerts", f"Test alert sent with the {notify.sound_for(ev)} sound. It should reach "
+                                     "your phone within a few seconds.")
+    return back("/admin/alerts", err="Choose what to do.")

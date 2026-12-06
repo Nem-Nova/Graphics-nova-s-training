@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import config, db, emails, jobs, mailer, paypal, security, retention, adminauth, discounts
+from app import notify, config, db, emails, jobs, mailer, paypal, security, retention, adminauth, discounts
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
 from app.pricing import order_price_cents, dollars
 
@@ -380,6 +380,8 @@ def mail_interest(request: Request, message: str = Form(""), email: str = Form("
         return page(request, "mailed.html", status=400, error="That email address doesn't look right. Check it, or leave it blank.",
                     mi_message=message, mi_email=email)
     log_interest("mail_feedback", email=email, message=message, source="form", visitor=visitor_id(request))
+    notify.send("new", "New message about mailed copies.", title="Mailed-copy message",
+                url=f"{config.PUBLIC_URL}/admin/feedback")
     mailer.send(config.INFO_EMAIL, "Request: mailed tactile graphics",
                 f"Someone asked for mailed tactile copies on {config.PUBLIC_URL}.\n\n"
                 f"Email: {email or '(not given)'}\n\nMessage:\n{message or '(no message)'}\n", reply_to=email)
@@ -693,6 +695,8 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
               VALUES(?,?,?,?,?,?,?,?,?,?,?)""", oid, token, email.strip(), name.strip()[:100], now, now,
            "queued", code, math_code, purpose.strip()[:1500], n)
     db.run("UPDATE orders SET ip=?, test=? WHERE id=?", ip[:64], 1 if testing else 0, oid)
+    notify.send("new", f"New order {oid}: {n} page{'s' if n != 1 else ''}"
+                + (f" from {name.strip()[:60]}" if name.strip() else ""), url=notify.order_url(oid), test_order=testing)
     db.add_message(oid, "customer", f"Placed the order ({n} page{'s' if n != 1 else ''}). What the reader needs: "
                    f"{purpose.strip()[:1500] or '(not given)'}")
     jobs.enqueue(oid)
@@ -758,6 +762,8 @@ def revise(oid: str, t: str = "", feedback: str = Form("")):
         return RedirectResponse(f"/o/{oid}?t={t}&msg=revision_limit", status_code=303)
     db.update_order(oid, status="revising", feedback=feedback.strip()[:2000], revisions=o["revisions"] + 1)
     db.add_message(oid, "customer", f"Asked for changes: {feedback.strip()[:2000]}")
+    notify.send("new", f"Order {oid}: the customer asked for changes.", title="Change request",
+                url=notify.order_url(oid), test_order=bool(o.get("test")))
     jobs.enqueue(oid)
     return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
 
@@ -921,6 +927,11 @@ def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
 
 def _paid_mail(oid):
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
+    how = {"paypal": "PayPal", "pack": "a page pack", "discount": "a discount code"}.get(o.get("paid_via"), "")
+    amount = f"${discounts.final_cents(o) / 100:.2f}" if o.get("paid_via") == "paypal" else ""
+    notify.send("paid", f"Order {oid} paid" + (f": {amount}" if amount else "") + (f" by {how}" if how else "")
+                + f", {o.get('workable_pages') or 0} page{'s' if (o.get('workable_pages') or 0) != 1 else ''}.",
+                url=notify.order_url(oid), test_order=bool(o.get("test")))
     link = f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"
     mailer.send(o["email"], "Your tactile graphics are ready to download", emails.paid(link, o))
     mailer.send(config.NOTIFY_EMAIL, f"Paid tactile order {oid}",
@@ -1002,6 +1013,8 @@ def pack_return(request: Request, code: str = "", token: str = ""):
         db.run("UPDATE packs SET status='active' WHERE code=?", code)
         mailer.send(p["email"], "Your Nova's Training page pack code", emails.pack(code, p["pages_total"]))
         mailer.send(config.NOTIFY_EMAIL, "Page pack sold", f"{p['email']} bought {p['pages_total']} pages ({code}).")
+        notify.send("paid", f"Page pack sold: {p['pages_total']} pages ({code}).", title="Page pack sold",
+                    url=f"{config.PUBLIC_URL}/admin/pack/{code}")
     p = db.one("SELECT * FROM packs WHERE code=?", code)
     return page(request, "pack_done.html", p=p)
 

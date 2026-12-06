@@ -46,6 +46,12 @@ def _loop():
                 threading.Timer(15, _q.put, args=(oid,)).start()
                 continue
             _active.add(oid)
+        _run(oid)
+
+
+def _run(oid):
+    """Convert one order; on a crash, mark it failed (or keep a paid order paid) and alert the owner."""
+    if True:
         try:
             process(oid)
         except Exception:
@@ -63,6 +69,10 @@ def _loop():
             if o:
                 subject, body = emails.owner_failed(o)
                 mailer.send(config.NOTIFY_EMAIL, subject, body)
+                from app import notify
+                notify.send("failed", f"Order {oid} failed to convert"
+                            + (" (it was paid; the customer keeps the earlier files)" if o["status"] == "paid" else "")
+                            + ". Details are on the order page.", url=notify.order_url(oid), test_order=bool(o.get("test")))
         finally:
             with _active_lock:
                 _active.discard(oid)
