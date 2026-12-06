@@ -780,7 +780,7 @@ class Layout:
                 (x1, y1), (x2, y2) = T(P[0]), T(P[1])
                 if abs(x1 - x2) < 1.0 and abs(y1 - y2) < 20:
                     ticks.append(((x1 + x2) / 2, min(y1, y2), max(y1, y2)))
-        p.cross_ok = gt in ("biology", "map", "physics", "flow_chart", "other", "none", None) or fig.get("kind") == "artwork"
+        p.cross_ok = gt in ("biology", "map", "physics", "other", "none", None) or fig.get("kind") == "artwork"
         for lb in self._thin_axis_numbers(fig, T):
             try:
                 cells = self.cells(lb["segments"])
