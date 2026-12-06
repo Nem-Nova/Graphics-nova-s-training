@@ -267,7 +267,7 @@ def content_size(scene) -> int:
         nonlocal n
         if isinstance(v, dict):
             for k, x in v.items():
-                if k in ("description", "status_reason", "declined_changes", "_raw", "_usage"):
+                if k in ("description", "status_reason", "declined_changes", "_raw", "_usage", "_guidelines"):
                     continue
                 if k == "shapes" and isinstance(x, list):
                     n += 10 * len(x)

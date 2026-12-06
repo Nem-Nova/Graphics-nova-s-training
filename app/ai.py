@@ -196,6 +196,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                  "instructor who reads tactile graphics by touch). Follow them exactly; where they conflict with the "
                  f"general guidance or with the customer's earlier requests, they win:\n{expert}\n")
     if previous is not None:
+        previous = {k: v for k, v in previous.items() if not k.startswith("_")}
         if expert and not feedback:
             text += ("\nYour previous plan is below. Revise it to follow the expert's instructions and keep everything "
                      f"else:\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
@@ -210,6 +211,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     topics, cls_used = classify_page(data, purpose, api_key, client, headers)
     full = P.build_system(topics, revision=previous is not None and bool(feedback), rules=rules)
+    guidelines = {"topics": topics if topics is not None else "all (first look failed)",
+                  "sections": P.modules_for(topics, previous is not None and bool(feedback))}
     system = full
     if settings.get("prompt_cache"):
         # The tool, instructions and house rules are identical on every call until a rule changes; cache them
@@ -226,6 +229,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         scene["_usage"] = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
                            "cache_read_input_tokens": 0, "calls": 0, "plan_reused": 1}
         scene["_raw"] = {"stop_reason": "reused", "input": cached}
+        scene["_guidelines"] = guidelines
         if own:
             client.close()
         return scene
@@ -292,6 +296,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                         break
                     scene["_usage"] = used
                     scene["_raw"] = {"stop_reason": msg.get("stop_reason"), "input": block["input"]}
+                    scene["_guidelines"] = guidelines
                     if not plan_problems(scene):
                         _plan_cache_put(key, block["input"])
                     return scene
