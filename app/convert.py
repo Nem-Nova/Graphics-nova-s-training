@@ -222,6 +222,18 @@ def refine_scene(scene, image_path):
                     polys = [poly] if poly else None
                 else:
                     polys = Tr.land_from_sea(sh["seed"], smooth, frame)
+                rough = sh.get("points") or []
+                if polys and len(rough) >= 8:
+                    # the traced area must agree with where the AI says it is (a failed sea fill turns the whole
+                    # map frame into "land")
+                    got = np.zeros((R.h, R.w), np.uint8)
+                    for poly in polys:
+                        cv2.fillPoly(got, [np.round(np.asarray(poly)).astype(np.int32)], 255)
+                    if Tr._iou(got > 0, Tr._mask(np.asarray(rough, float)) > 0) < 0.55 or Tr._boxy(
+                            Tr._outer(got)) > Tr._boxy(np.asarray(rough, float)) + 0.12:
+                        polys = None
+                elif polys and sh["trace"] == "land":
+                    polys = None                       # nothing to check a whole-map trace against
                 if polys:
                     traced["seed"] += 1
                     for k, poly in enumerate(polys):
