@@ -1621,3 +1621,23 @@ def test_tilt_corrected_only_for_a_really_tilted_page(tmp_path):
     assert rep["tilt_corrected_deg"] == 0
     (x0, y0), (x1, y1) = out["items"][0]["shapes"][0]["points"]
     assert abs(y1 - y0) < 0.5                              # the number line stays level
+
+
+def test_same_size_figures_and_small_shaded_squares(tmp_path):
+    """Two hundred blocks to compare come out the same size; small shaded squares get a dot when too small
+    for a texture (BANA 6.8.3.2)."""
+    def block(x0, shaded):
+        shapes = [{"kind": "polygon", "points": [[x0, 0], [x0 + 200, 0], [x0 + 200, 200], [x0, 200]], "weight": "main",
+                   "style": "solid"}]
+        shapes += [{"kind": "line", "points": [[x0 + 20 * k, 0], [x0 + 20 * k, 200]], "weight": "grid", "style": "solid"}
+                   for k in range(1, 10)]
+        shapes += [{"kind": "polygon", "points": [[x0, 20 * k], [x0 + 20, 20 * k], [x0 + 20, 20 * k + 20], [x0, 20 * k + 20]],
+                    "weight": "detail", "style": "solid", "texture": "dots", "texture_meaning": "shaded"}
+                   for k in range(shaded)]
+        return _fig(shapes, [])
+    scene = {"title": "", "items": [block(0, 4), block(300, 1)]}
+    from app.convert import build_pdf
+    r = build_pdf(scene, str(tmp_path / "b.pdf"))
+    a, b = scene["items"]
+    assert a.get("_same_size") == b.get("_same_size") and a["_same_size"] <= 86
+    assert not any("too small for a texture" in n for n in r["notes"])

@@ -300,6 +300,8 @@ def _detail_gap(fig):
 def target_long_side(fig):
     """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels,
     and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
+    if fig.get("_same_size"):
+        return fig["_same_size"]
     if fig.get("_solo") or fig.get("kind") == "artwork" or fig.get("graph_type") == "map":
         return 186.0                     # maps fill the page: outlines and borders need the size
     labels = len(fig.get("labels", []))
@@ -572,6 +574,8 @@ class Layout:
         x_left = MARGIN + self._num_w(fig)
         room_h = PAGE_H - MARGIN - key_reserve(fig) - top - 2*FIG_PAD
         s_wide = min((PAGE_W - MARGIN - 6 - x_left) / bw, target_long_side(fig) / max(bw, bh), room_h / bh)
+        if fig.get("_same_size"):
+            return s_default
         cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2)}
         left = [lb for lb in fig.get("labels", []) if abs(lb["anchor"][0] - mx) < 0.06 * bw]
         if left:
@@ -757,13 +761,31 @@ class Layout:
         # Smaller areas first, so a big background texture never covers a small one inside it.
         textured.sort(key=lambda t: abs(cv2.contourArea(np.array(t[0], np.float32))))
         for outline, tex, meaning in textured:
+            meaning_orig = (meaning or "").strip()
             if textures.fill_area(p, outline, tex):
                 meaning = (meaning or "").strip()
                 if meaning and tex not in [t for t, _ in p.tkey]:
                     p.tkey.append((tex, self.cells([{"text": meaning}])))
+            elif self._mark_small_area(p, outline):
+                # BANA 6.8.3.2: a small shaded square or cell gets one large dot in its centre instead
+                if meaning_orig and not any(e[0] == "filled_circle" for e in p.pkey):
+                    p.pkey.append(("filled_circle", 4.0, self.cells([{"text": meaning_orig}])))
             else:
                 self.notes.append("An area was too small for a texture, so it is shown as an outline.")
         return fig_h + 2*pad
+
+    @staticmethod
+    def _mark_small_area(p, outline):
+        """One 4 mm dot in the middle of a small closed area (at least 5 mm across) that can't hold a texture."""
+        a = np.array(outline, float)
+        w, h = a[:, 0].max() - a[:, 0].min(), a[:, 1].max() - a[:, 1].min()
+        if min(w, h) < 5.0:
+            return False
+        cx, cy = a.mean(0)
+        if not cv2.pointPolygonTest(a.astype(np.float32), (float(cx), float(cy)), False) > 0:
+            return False
+        draw_point(p, cx, cy, "filled_circle", 4.0, halo=False)
+        return True
 
     def _thin_axis_numbers(self, fig, T):
         """Labels to place. On crowded graph axes, keep every 2nd (or 3rd...) number, keeping 0 where it is
@@ -940,6 +962,21 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
     if len(figs) == 1:
         figs[0]["_solo"] = True
+    # Figures that are the same size in print (two hundred blocks to compare, the layers of a cube structure,
+    # answer-choice diagrams) are drawn at the same size, the larger of their sizes.
+    sizes = []
+    for f in figs:
+        (mx, my), (Mx, My) = figure_bbox(f)
+        sizes.append((max(Mx - mx, 1), max(My - my, 1)))
+    for i, f in enumerate(figs):
+        group = [j for j, (w, h) in enumerate(sizes)
+                 if abs(w - sizes[i][0]) <= 0.12 * max(w, sizes[i][0]) and abs(h - sizes[i][1]) <= 0.12 * max(h, sizes[i][1])]
+        if len(group) > 1:
+            size = max(target_long_side({**figs[j], "_target": None}) for j in group)
+            if all(Layout._side_ok(figs[j]) for j in group) and sizes[i][0] / sizes[i][1] < 2.5:
+                # (long thin figures such as number lines go one to a row anyway, at full width)
+                size = min(size, 86.0)           # two to a row, so they can be compared side by side (BANA 5.1.5)
+            f["_same_size"] = size
     for k, it in enumerate(items):
         if it["type"] == "text":
             nxt = items[k + 1] if k + 1 < len(items) else None

@@ -173,6 +173,7 @@ Biology and earth science:
 
 Maps (BANA Units 7 and 8):
 - Label only the places the purpose or questions need; a map of 50 states with every state labelled is too crowded to read, so when the purpose is the outline or one region, label that region and leave the rest unlabelled (say so in status_reason). Use the full place name as the label text; the renderer applies the standard 2-letter state, province and country keys when names don't fit.
+- Coastlines and outer borders weight "main" solid; inner borders (states, provinces, countries inside the map) weight "detail" style "dotted", so the outline stays the strongest line (BANA Example 3-7). A map too detailed for one page (all 48 US states, every country of a continent) is split into an overview and halves with a dashed division line, as described under Label budget.
 - Keep outlines of land and water; texture water only if land/water matters, and then keep water smooth and land textured or the reverse consistently; a north arrow with "N" if print has one; a scale bar only if the reader must measure; roads and rivers as different line styles with "meaning"; cities as point symbols; label states and countries with full names when they fit (the renderer keys the rest).
 
 Young children (kindergarten to grade 3, or a purpose that says so) and early learners:
