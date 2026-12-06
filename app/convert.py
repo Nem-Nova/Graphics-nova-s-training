@@ -712,6 +712,10 @@ class Layout:
                 continue
             closed = sh["kind"] == "polygon"
             fill = False
+            if tex == "solid" and closed and fig.get("graph_type") in ("bar_graph", "histogram"):
+                # a solid bar is simply filled edge to edge, whatever its size (a texture inset from the
+                # outline breaks a thin bar into dashes)
+                fill, tex = True, None
             if sh.get("filled") and closed and not tex:
                 area = abs(cv2.contourArea(np.array(pts, np.float32)))
                 fill = area < 150
@@ -783,6 +787,11 @@ class Layout:
                 plain = plain_text(lb["segments"])
                 # BANA 6.5.1.8 / 6.5.1.13: on number lines and plots numbers go below, letters above
                 p.prefer = None
+                (bx0, _), (bx1, _) = figure_bbox(fig)
+                if lb["anchor"][0] - bx0 < 0.04 * max(bx1 - bx0, 1):
+                    p.prefer = 180          # names at the left edge (bar names, row names) go to the left
+                elif bx1 - lb["anchor"][0] < 0.04 * max(bx1 - bx0, 1):
+                    p.prefer = 0
                 if gt in ("number_line", "box_plot", "line_plot"):
                     above = bool(_re.match(r"^\(?[A-Za-z]\)?$|^[\[\]()]$|^\+", plain))   # point letters, brackets, jumps
                     p.prefer = 270 if above else 90
