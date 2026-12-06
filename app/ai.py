@@ -67,7 +67,10 @@ SCENE_TOOL = {
                         "texture": {"type": "string", "enum": ["none", "solid", "dots", "horizontal", "vertical",
                                                                 "diagonal", "diagonal_wide", "grid"],
                                     "description": "Area texture for a polygon or ellipse; 'none' for outline only."},
-                        "texture_meaning": {"type": "string", "description": "What this texture stands for, 1-4 words, for the key (e.g. 'shaded part', 'land', 'boys'). Empty if a label inside the area already says it."}}}},
+                        "texture_meaning": {"type": "string", "description": "What this texture stands for, 1-4 words, for the key (e.g. 'shaded part', 'land', 'boys'). Empty if a label inside the area already says it."},
+                        "trace": {"type": "string", "enum": ["none", "area", "land"],
+                                  "description": "Polygons only: let the program trace the exact printed outline from the picture. 'area' = the printed area of one colour that contains seed (a colour region on a map, a painted organ or body); 'land' = seed is a point in the sea or plain background, and the outline is everything that background doesn't reach inside the figure (all coastlines of a map, a body on white paper). 'none' to use points as given. Still give rough points."},
+                        "seed": {**POINT, "description": "A pixel well inside the area ('area') or inside the sea or background ('land'), away from lines and lettering. [] when trace is 'none'."}}}},
                     "right_angles": {"type": "array", "items": {"type": "object", "properties": {"corner": POINT}}},
                     "labels": {"type": "array", "items": {"type": "object", "required": ["segments", "anchor"], "properties": {
                         "segments": SEGMENTS,
@@ -133,7 +136,11 @@ Line strength, line styles and point symbols (BANA Guidelines and Standards for 
 - Cross-sections drawn as blocks in print (a 3-D block of skin, soil or rock layers): draw only the FRONT FACE as a flat 2-D cross-section - layers as bands across the page with their real wavy or uneven boundaries, the parts inside in their real shapes (a hair follicle as a sac, a sweat gland as a coil with its duct) - never the block's top or side faces.
 - Stacks of cubes (counting cubes, volume): never trace the 3-D picture (BANA 6.15). If no cube floats above an empty space, draw a MAT PLAN: a top view of the base as a grid of squares, each square labelled with the number of cubes stacked there, with labels "front", "back", "left", "right" outside the grid, and a text item before it: "Mat plan: the top view of the base; the number in each square is how many cubes are stacked there." If some cubes float above empty spaces, use LAYERS: one grid per layer, bottom layer first, each titled "Layer 1 (bottom)", "Layer 2" ..., the squares that hold a cube textured "dots", the same front/back/left/right labels, and a text item explaining it.
 - Grids with shaded squares (hundred blocks, fraction grids, area models, base-ten blocks): put a filled_circle point in the centre of each shaded square instead of an area texture (BANA 6.8.3.2), with meaning "shaded square". Keep the grid lines.
-- Outlines of real things (coastlines, borders, bodies, organs, leaves): trace them faithfully with enough vertices to keep their real shape recognisable by touch - typically 40 to 150 points for a country or continent outline, 30 to 80 for a body or organ outline; smooth only wiggles smaller than about 1/50 of the drawing. A boxy or blob-like outline is wrong.
+- Outlines of real things (coastlines, borders, bodies, organs, leaves, colour regions): the program traces these exactly from the picture, so don't try to draw them precisely - point to them:
+  - All the land of a map (every coastline and island) as ONE polygon with trace "land", seed a point in the open sea (or the plain background around a drawing), weight "main". Don't draw separate coastline polygons.
+  - A region that is one printed colour or shade (a rainfall band, a land-use area, a drainage basin, a painted organ) as a polygon with trace "area" and seed a point well inside it, away from lines and lettering, plus its texture. Several patches of the same colour are several polygons, each with its own seed.
+  - A body, organ or object drawn on plain paper: trace "land" with the seed in the white paper beside it.
+  - Always also give rough points (10 to 40) along the outline, so the drawing still works if the tracing fails. Lines that are not area edges (rivers, borders drawn as lines, a stem, a divide line) are drawn with points as usual: give 30 to 150 points along them; the program snaps them onto the printed line.
 - Separate parts that touch (petals and sepals, layers of skin or of a wall, glue tabs, a river band, water vs land when the map is about land) with different area textures, as BANA does, so the fingers can tell them apart; keep the background smooth.
 
 Graphs and number lines (BANA Unit 6):
@@ -359,7 +366,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
 
 # Bump when the instructions change in a way that should make old stored plans stale (the instruction text is
 # part of the key anyway; this is for code changes that alter what a plan means).
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 
 
 def _plan_cache_dir():
@@ -548,6 +555,11 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
             else:
                 pts = [q for q in (pt(p) for p in (sh.get("points") if isinstance(sh.get("points"), list) else [])[:5000])
                        if q is not None]
+                seed = pt(sh.get("seed"))
+                if sh["kind"] == "polygon" and sh.get("trace") in ("area", "land") and seed is not None:
+                    out.update(trace=sh["trace"], seed=seed)
+                    if len(pts) < 3:                 # traced from the seed alone: a stand-in until it is traced
+                        pts = [[seed[0]-5, seed[1]-5], [seed[0]+5, seed[1]-5], [seed[0]+5, seed[1]+5]]
                 if len(pts) < 2:
                     continue
                 out["points"] = pts

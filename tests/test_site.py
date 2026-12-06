@@ -1689,3 +1689,25 @@ def test_plans_repeatable_and_rules_checked(site, tmp_path):
     assert _j.dumps(sc2["items"]) == _j.dumps(sc["items"])
     ai.read_page(out, purpose="skin, bigger", api_key="k", client=c)      # a different request asks again
     assert len(seen) == 4
+
+
+def test_outline_traced_from_ink(tmp_path):
+    """A rough AI outline of a blob on a coloured sea comes back following the printed coast; a box stays a box."""
+    import cv2, numpy as np
+    from engine.trace import Tracer
+    img = np.full((600, 800, 3), (230, 200, 150), np.uint8)              # a blue-ish sea
+    t = np.linspace(0, 2 * np.pi, 400)
+    r = 180 + 30 * np.sin(5 * t) + 12 * np.sin(17 * t)                     # a wiggly island
+    island = np.stack([400 + r * np.cos(t), 300 + 0.8 * r * np.sin(t)], 1).astype(np.int32)
+    cv2.fillPoly(img, [island], (200, 235, 245))
+    cv2.polylines(img, [island], True, (90, 90, 90), 2)
+    path = str(tmp_path / "isl.png"); cv2.imwrite(path, img)
+    T = Tracer(path)
+    rough = island[::14].astype(float).tolist()           # what the AI gives: a coarse sketch of the coast
+    assert T.freeform(rough)
+    out, how = T.trace(rough, True, 1.0)
+    assert out and how == "region"
+    d = cv2.distanceTransform(255 - cv2.polylines(np.zeros((600, 800), np.uint8), [island], True, 255, 1), cv2.DIST_L2, 3)
+    errs = [d[int(y), int(x)] for x, y in out]
+    assert np.percentile(errs, 95) < 4          # within a few pixels of the printed coast
+    assert not T.freeform([[0, 0], [100, 0], [100, 100], [0, 100]])

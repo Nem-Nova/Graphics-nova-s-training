@@ -202,13 +202,47 @@ def rotate_scene(scene, angle_deg, cx, cy):
 def refine_scene(scene, image_path):
     """Refine straight edges and straighten page tilt. Returns (scene, report)."""
     R = Refiner(image_path)
+    from engine.trace import Tracer
+    Tr = Tracer(image_path)
     tilts, moved = [], 0
+    traced = {"seed": 0, "outline": 0}
     for it in scene["items"]:
         if it["type"] != "figure":
             continue
         corners = [np.asarray(r["corner"], float) for r in it.get("right_angles", [])]
+        # detail a fingertip can't feel at the drawing's final size (about 0.6 mm) is smoothed away
+        (mx, my), (Mx, My) = figure_bbox(it)
+        smooth = 0.6 * max(Mx - mx, My - my, 1) / 186.0
+        frame = ((mx, my), (Mx, My))
+        expanded = []
+        for sh in it["shapes"]:
+            if sh.get("trace") in ("area", "land") and sh.get("seed"):
+                if sh["trace"] == "area":
+                    poly = Tr.area_from_seed(sh["seed"], smooth, rough=sh.get("points") if len(sh.get("points", [])) > 3 else None)
+                    polys = [poly] if poly else None
+                else:
+                    polys = Tr.land_from_sea(sh["seed"], smooth, frame)
+                if polys:
+                    traced["seed"] += 1
+                    for k, poly in enumerate(polys):
+                        n = {**sh, "points": poly, "_traced": True}
+                        if k:                              # one key entry and one label per traced shape
+                            n.pop("meaning", None)
+                        expanded.append(n)
+                    continue
+            if sh["kind"] in ("polygon", "polyline") and Tr.freeform(sh.get("points", [])):
+                out, how = Tr.trace(sh["points"], sh["kind"] == "polygon", smooth)
+                if out:
+                    traced["outline"] += 1
+                    expanded.append({**sh, "points": out, "_traced": True})
+                    continue
+            expanded.append(sh)
+        it["shapes"] = expanded
         new_shapes = []
         for sh in it["shapes"]:
+            if sh.pop("_traced", False):
+                new_shapes.append(sh)
+                continue
             if sh["kind"] in ("line", "polyline", "polygon", "arrow"):
                 ref, dirs = R.refine_shape(sh, corners)
                 moved += sum(1 for a, b in zip(ref["points"], sh["points"]) if a != list(map(float, b)))
@@ -238,7 +272,8 @@ def refine_scene(scene, image_path):
             tilt = med
     if abs(tilt) > 0.3:
         rotate_scene(scene, -tilt, R.w/2, R.h/2)
-    return scene, {"tilt_corrected_deg": round(-tilt, 2), "vertices_snapped": moved, "edges_measured": len(tilts)}
+    return scene, {"tilt_corrected_deg": round(-tilt, 2), "vertices_snapped": moved, "edges_measured": len(tilts),
+                   "outlines_traced": traced["outline"], "areas_traced": traced["seed"]}
 
 
 # ---------------------------------------------------------------- layout
