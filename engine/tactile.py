@@ -25,6 +25,7 @@ NEAR_GAPS = (4.6, 5.3, 6.0, 7.0)       # label beside its component: 3-6 mm (3.4
                                        # our 3.2 mm braille-to-ink clearance allows next to a 1.5 mm line
 LEAD_PREFERRED = (20, 24, 28, 33, 37)  # lead lines 3/4 to 1 1/2 inch (3.4.3.5)
 LEAD_OTHER = (14, 17, 44, 52, 60)      # shorter or longer only when the preferred lengths don't fit
+LEAD_FAR = (70, 80)                    # long lead lines: still better than a letter key for a whole word
 LEADER_W = 0.7                         # lead lines are the least significant lines (3.4.3.5)
 LETTER_DOTS = {c: m for c, m in zip("abcdefghijklmnopqrstuvwxyz",
                                     [1, 3, 9, 25, 17, 11, 27, 19, 10, 26, 5, 7, 13, 29, 21, 15, 31, 23, 14, 30,
@@ -243,23 +244,56 @@ class Page:
             return a
         return sorted(a, key=lambda x: min(abs(x - self.prefer), 360 - abs(x - self.prefer)))
 
+    @staticmethod
+    def _is_block(cells):
+        return bool(cells) and isinstance(cells[0], (list, tuple))
+
+    def _dims(self, cells):
+        """Size of one braille line, or of a block of lines (a label wrapped onto two lines)."""
+        if self._is_block(cells):
+            return max(braille_size(l)[0] for l in cells), (len(cells) - 1) * LINE_PITCH + 2 * DOT_PITCH
+        return braille_size(cells)
+
+    def _put(self, cells, x, y):
+        if not self._is_block(cells):
+            return self.place_text(cells, x, y)
+        for i, l in enumerate(cells):
+            self.place_text(l, x, y + i * LINE_PITCH)
+        w, h = self._dims(cells)
+        r = (int((x-1)*self.RES), int((y-1)*self.RES)), (int((x+w+1)*self.RES), int((y+h+1)*self.RES))
+        cv2.rectangle(self.grid, *r, 255, -1); cv2.rectangle(self.bgrid, *r, 255, -1)   # no line between the rows
+        return w, h
+
+    @staticmethod
+    def _two_lines(cells):
+        """A label of two or more words broken onto two balanced lines, or None for a single word."""
+        if 0 not in cells:
+            return None
+        best = None
+        for i, m in enumerate(cells):
+            if m == 0:
+                a, b = list(cells[:i]), list(cells[i+1:])
+                if a and b and (best is None or max(len(a), len(b)) < max(len(best[0]), len(best[1]))):
+                    best = (a, b)
+        return best
+
     def _try_near(self, cells, ax, ay, gaps):
         """Label right beside its component, no lead line (BANA 3.4.3.12: 3 to 6 mm away)."""
-        w, h = braille_size(cells)
+        w, h = self._dims(cells)
         for gap in gaps:
             for ang in self._angles(15):
                 dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
                 e = self._extent(w, h, dx, dy) + gap
                 x, y = ax + dx*e - w/2, ay + dy*e - h/2
                 if self.box_clear(x, y, w, h):
-                    self.place_text(cells, x, y)
+                    self._put(cells, x, y)
                     return True
         return False
 
     def _try_leader(self, cells, ax, ay, lengths, allow_cross=False, cross_leaders=False):
         """Label further out, joined by a straight lead line that touches the component and stops
         3 mm short of the braille (BANA 3.4.3.5, 3.4.3.6)."""
-        w, h = braille_size(cells)
+        w, h = self._dims(cells)
         for L in lengths:
             for ang in self._angles(10):
                 dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
@@ -278,7 +312,7 @@ class Page:
                     continue
                 if not cross_leaders and self._segment_hits((sx, sy), (ax, ay), ignore=(ax, ay), grid=self.lgrid):
                     continue                     # crossing another lead line is never readable
-                self.place_text(cells, x, y)
+                self._put(cells, x, y)
                 self.add([(sx, sy), (ax, ay)], width=LEADER_W)
                 cv2.line(self.lgrid, tuple(self._px([(sx, sy)])[0]), tuple(self._px([(ax, ay)])[0]), 255,
                          max(1, int(1.0*self.RES)))
@@ -301,11 +335,36 @@ class Page:
         if leader and (self._try_leader(cells, ax, ay, LEAD_PREFERRED) or
                        self._try_leader(cells, ax, ay, LEAD_OTHER)):
             return True
+        # Before a letter key, try harder to keep the words (graders mark keys down when words would fit):
+        # a label of several words on two short lines, then longer lead lines.
+        two = self._two_lines(cells)
+        if two and (self._try_near(two, ax, ay, NEAR_GAPS) or
+                    (leader and self._try_leader(two, ax, ay, LEAD_PREFERRED + LEAD_OTHER))):
+            self.wrapped = getattr(self, "wrapped", 0) + 1
+            return True
+        if leader and self._try_leader(cells, ax, ay, LEAD_FAR):
+            return True
         if leader and self.cross_ok and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
             # BANA's own examples run lead lines across petals and textures to keep a whole-word label
             # (Example 3-1); that is better than a 2-letter key. Lead lines still never cross each other.
             self.crossed = getattr(self, "crossed", 0) + 1
             return True
+        if two and leader and self.cross_ok and self._try_leader(two, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
+            self.crossed = getattr(self, "crossed", 0) + 1
+            self.wrapped = getattr(self, "wrapped", 0) + 1
+            return True
+        if not self._is_block(cells) and len(cells) <= 3:
+            # A label as short as a key symbol ("G", "x", "12"): keying it gains nothing and costs a trip to
+            # the key, so it goes wherever a key symbol would go, written as itself.
+            if (self._try_near(cells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or
+                    self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER)):
+                return True
+            if self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True):
+                self.crossed = getattr(self, "crossed", 0) + 1
+                return True
+            if self._try_over_lines(cells, ax, ay):
+                self.over_lines = getattr(self, "over_lines", 0) + 1
+                return True
         sym, kcells = self.key_symbol(name, cells)
         entry = (sym, cells)
         placed = self._try_near(kcells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or \

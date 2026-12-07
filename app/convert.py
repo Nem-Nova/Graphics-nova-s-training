@@ -408,6 +408,8 @@ def target_long_side(fig):
     and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
     if fig.get("_same_size"):
         return fig["_same_size"]
+    if fig.get("_detail_view"):
+        return 160.0                     # a close-up of a busy spot, large but with room for its caption and key
     if fig.get("_solo") or fig.get("kind") == "artwork" or fig.get("graph_type") == "map":
         return 186.0                     # maps fill the page: outlines and borders need the size
     labels = len(fig.get("labels", []))
@@ -469,6 +471,8 @@ def _script(ch):
     if name.startswith(("LATIN", "GREEK")) or not name:
         return None
     first = name.split()[0]
+    if ch in "\u067e\u0686\u0698\u06af\u06cc\u06a9":
+        return "Persian"                  # letters Persian (Farsi) adds to the Arabic script
     return {"CJK": "Chinese characters", "HIRAGANA": "Japanese", "KATAKANA": "Japanese",
             "HANGUL": "Korean"}.get(first, first.title())
 
@@ -476,7 +480,8 @@ def _script(ch):
 def unsupported_names(text, code="ueb2"):
     """What the chosen braille code can't write in text: writing systems by name, or 'some symbols'."""
     from app.braille import unsupported_chars
-    return {(_script(ch) or "some symbols") for ch in unsupported_chars(text, code)}
+    names = {(_script(ch) or "some symbols") for ch in unsupported_chars(text, code)}
+    return names - {"Arabic"} if "Persian" in names else names
 
 
 def foreign_text_share(scene, code="ueb2"):
@@ -487,7 +492,10 @@ def foreign_text_share(scene, code="ueb2"):
               for sg in lb.get("segments") or []]
     letters = [ch for t in texts for ch in t if ch.isalpha()]
     bad = [ch for ch in letters if not char_ok(ch, code)]
-    return (len(bad) / len(letters) if letters else 0.0), sorted({_script(ch) or "other letters" for ch in bad})
+    names = {_script(ch) or "other letters" for ch in bad}
+    if "Persian" in names:
+        names.discard("Arabic")           # Persian text is written in Arabic letters plus four of its own
+    return (len(bad) / len(letters) if letters else 0.0), sorted(names)
 
 
 class Layout:
@@ -988,6 +996,7 @@ class Layout:
         todo = self._thin_axis_numbers(fig, T)
         todo = [lb for lb in todo if _lab_id(lb) in first] + [lb for lb in todo if _lab_id(lb) not in first]
         fig["_lab_keyed"] = set()
+        fig["_lab_strained"] = set()
         for lb in todo:
             try:
                 cells = self.cells(lb["segments"])
@@ -1017,8 +1026,11 @@ class Layout:
                         near = [t for t in ticks if abs(t[0] - ax) < 2.5 and t[1] - 1 <= ay <= t[2] + 1]
                         if near:
                             ay = max(t[2] for t in near) if p.prefer == 90 else min(t[1] for t in near)
+                    c0 = getattr(p, "over_lines", 0)
                     if not p.label(cells, ax, ay, name=plain):
                         fig["_lab_keyed"].add(_lab_id(lb))
+                    if getattr(p, "over_lines", 0) > c0:
+                        fig["_lab_strained"].add(_lab_id(lb))     # placed only on top of lines, as a last resort
             except RuntimeError:
                 fig["_lab_keyed"].add(_lab_id(lb))
                 self.notes.append("A label could not be placed clearly and needs review.")
@@ -1181,11 +1193,42 @@ class Layout:
             if self._content_bottom(p) + 3 + kh <= PAGE_H - MARGIN:
                 self._shift_down(p, p.top - 1.0, kh)
                 p.key_y = p.top
+                self._last_key = ({(k_, repr(e)) for k_, L in (("t", p.tkey), ("l", p.lkey), ("p", p.pkey), ("k", p.key))
+                                   for e in L}, len(out))
                 out.append(p)
                 continue
             parts = [("t", e) for e in p.tkey] + [("l", e) for e in p.lkey] + \
                     [("p", e) for e in p.pkey] + [("k", e) for e in sorted(p.key, key=lambda e: _key_sort(e[0]))]
+            sig = {(kind, repr(e)) for kind, e in parts}
+            prev_key = getattr(self, "_last_key", None)
+            if prev_key and sig <= prev_key[0] and len(out) - prev_key[1] <= 4 and \
+                    self._content_bottom(p) + 3 + LINE_PITCH * 1.5 <= PAGE_H - MARGIN:
+                # The same symbols as the key a page or two back (four cross-sections of a tooth): say so in
+                # one line instead of repeating the whole key on a page of its own.
+                p.tkey, p.lkey, p.pkey, p.key = [], [], [], []
+                self._shift_down(p, p.top - 1.0, LINE_PITCH * 1.5)
+                p.place_lines(self.cells([{"text": f"Key: same as on page {prev_key[1] + 1}."}]), MARGIN, p.top)
+                out.append(p)
+                continue
             p.tkey, p.lkey, p.pkey, p.key = [], [], [], []
+            prev = out[-1] if out else None
+            if prev is not None and not self._has_key(prev) and not getattr(prev, "is_key_page", False):
+                # Room at the bottom of the page before (text that ends half way down)? The key goes there,
+                # still right before its graphic, instead of on a page of its own.
+                head = self.cells([{"text": "Key for the next page:"}])
+                y0 = self._content_bottom(prev) + LINE_PITCH * 0.8
+                trial = self._setup_page(Page(None, tr=self.tr))
+                for kind, e in parts:
+                    {"t": trial.tkey, "l": trial.lkey, "p": trial.pkey, "k": trial.key}[kind].append(e)
+                if y0 + LINE_PITCH + trial.key_height() <= PAGE_H - MARGIN:
+                    prev.place_cells(head, MARGIN, y0)
+                    prev.tkey, prev.lkey, prev.pkey, prev.key = trial.tkey, trial.lkey, trial.pkey, trial.key
+                    prev.key_y = y0 + LINE_PITCH
+                    prev.key_title = trial.key_title
+                    prev.is_key_page = True
+                    self._last_key = (sig, len(out) - 1)
+                    out.append(p)
+                    continue
             kpages, k = [], None
             for kind, e in parts:
                 need = 2 * LINE_PITCH if kind == "t" else LINE_PITCH
@@ -1201,6 +1244,7 @@ class Layout:
                 {"t": k.tkey, "l": k.lkey, "p": k.pkey, "k": k.key}[kind].append(e)
             for k2 in kpages[:-1]:
                 k2.key_close = None                         # the note closes after the last entry
+            self._last_key = (sig, len(out))
             out += kpages + [p]
         self.pages = out
 
@@ -1229,6 +1273,9 @@ class Layout:
             formats.fix_viewplus_pdf(base + "-viewplus.pdf")
 
 
+DETAIL_VIEWS = True
+
+
 def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     lay = Layout(scene.get("title", ""), code, math_code)
     norm = lambda s: " ".join(str(s).lower().split()).strip(" .:")
@@ -1237,6 +1284,19 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     if items and items[0]["type"] == "text" and title and \
             norm("".join(x.get("text", "") for x in items[0]["segments"])) == title:
         items = items[1:]                        # the title already heads every page
+    # A figure's "number" is one short line beside or above it ("Figure 3.11"). When the plan puts a whole
+    # caption there ("Figure 3.11 - Part 1: Total and 18-34"), the rest becomes a heading before the figure,
+    # so it wraps like any text instead of running past the right margin.
+    out = []
+    for it in items:
+        num = str(it.get("number") or "") if it["type"] == "figure" else ""
+        if len(num) > 18:
+            m = _re.match(r"^\s*((?:Figure|Fig\.|Table|Graph|Chart|Map|Diagram)\s*[\w.\-]{1,8})\s*[-\u2014\u2013:,.]*\s*(.+)$", num, _re.I)
+            head, rest = (m.group(1), m.group(2)) if m else ("", num)
+            out.append({"type": "text", "segments": [{"text": (head + ": " if head else "") + rest}]})
+            it = {**it, "number": ""}
+        out.append(it)
+    items = out
     figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
     if len(figs) == 1:
         figs[0]["_solo"] = True
@@ -1272,7 +1332,24 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                                  "given in the problem.")
                 if lay.english:
                     lay.add_tn("The drawing below is not at print size.")
-            lay.add_figure(it)
+            parts = [it]
+            if DETAIL_VIEWS and not it.get("_detail"):
+                # Lay the figure out once on its own; if its keyed labels bunch in one part, draw an overview
+                # with that part boxed, then the part enlarged on its own (BANA: detail views for busy spots).
+                trial = Layout(scene.get("title", ""), code, math_code)
+                probe = copy.deepcopy(it)
+                try:
+                    trial.add_figure(probe)
+                    from app.detail import split_crowded
+                    parts = split_crowded(it, (probe.get("_lab_keyed") or set()) | (probe.get("_lab_strained") or set()), _lab_id)
+                except Exception:
+                    parts = [it]
+            for part in parts:
+                if part.get("_caption"):
+                    part["_detail_view"] = True
+                    lay.new_page() if lay.y > lay.page.top + 1 else None
+                    lay.add_text([{"text": part["_caption"]}])
+                lay.add_figure(part)
     lay.render(pdf_path)
     qa = [p.qa() for p in lay.pages]
     from app import formats
