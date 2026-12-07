@@ -48,6 +48,7 @@ THIN_AXIS_TYPES = {"coordinate_plane", "line_graph", "scatter_plot", "number_lin
                    "box_plot", "line_plot", "histogram"}
 _MAP_KEYS = None
 CHART_TYPES = {"bar_graph", "histogram", "pictograph", "box_plot", "line_plot"}
+SCALE_ROW_TYPES = {"box_plot", "line_plot", "number_line"}   # one long horizontal scale: width matters most
 
 
 def map_keygen(name, used):
@@ -764,6 +765,8 @@ class Layout:
                      target_long_side(fig) / max(bw, bh), room_t / bh)
         cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2, s_tall)}
         left = [lb for lb in fig.get("labels", []) if abs(lb["anchor"][0] - mx) < 0.06 * bw]
+        if fig.get("graph_type") in SCALE_ROW_TYPES:
+            left = []          # plot names go above their plot, so the scale keeps the whole width
         if left:
             # Names at the left edge (bar names, row names) need room beside the drawing: keep a column for
             # the longest one, so they can be written in full instead of keyed (BANA Example 6-12).
@@ -989,6 +992,10 @@ class Layout:
                     p.prefer = 0
                 if gt in ("number_line", "box_plot", "line_plot"):
                     above = bool(_re.match(r"^\(?[A-Za-z]\)?$|^[\[\]()]$|^\+", plain))   # point letters, brackets, jumps
+                    # a plot's name ("Class A") at its left end goes above it: numbers go below, and a column of
+                    # names beside the plots would cost the scale a third of the width
+                    if lb["anchor"][0] - bx0 < 0.06 * max(bx1 - bx0, 1) and not _PURE_NUMBER.match(plain):
+                        above = True
                     p.prefer = 270 if above else 90
                 if lb.get("_side") is not None:
                     p.prefer = lb["_side"]          # a grid's scale number moved outside the grid
