@@ -11,10 +11,9 @@
   </fieldset>
 
   <div id="order-details">
-  <h3 class="form-step"><span class="num" aria-hidden="true">1</span> Your page</h3>
   <div class="field{{ ' has-error' if 'files' in err }}">
     <label for="files">Pictures or PDF to convert</label>
-    <p class="hint" id="files-hint">Take a photo, pick one from your photos, or choose a file: JPG, PNG, iPhone (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB. Each picture or PDF page counts as one page. Please cover students' names first.</p>
+    <p class="hint" id="files-hint">On a phone you can take a photo, pick from your photos, or choose a file. JPG, PNG, iPhone photos (HEIC) or PDF. Up to {{ config.MAX_SOURCE_PAGES }} pages and {{ config.MAX_UPLOAD_MB }} MB per order. Each picture or PDF page counts as one page. Please cover students' or children's names first; we only need the picture.</p>
     {% if 'files' in err %}<p class="error" id="files-error">{{ err['files'] }}</p>{% endif %}
     {% if held %}<input type="hidden" name="draft" value="{{ held }}">
     <p class="kept" id="files-kept" role="status">We kept your {{ 'file' if held_names|length == 1 else 'files' }}{% if held_names %}: {{ held_names|join(', ') }}{% endif %} ({{ held_pages }} page{{ 's' if held_pages != 1 }}). You don't need to choose {{ 'it' if held_names|length == 1 else 'them' }} again. To use different files, choose them below.</p>{% endif %}
@@ -24,11 +23,10 @@
 
   <div class="field">
     <label for="purpose">What does the reader need to learn from it? (optional)</label>
-    <p class="hint" id="purpose-hint">Helps us decide what to keep on busy pictures. For example: "the parts of a plant cell" or "find the missing angle".</p>
+    <p class="hint" id="purpose-hint">This helps us decide what to keep and what to leave out, especially for busy pictures. For example: "the parts of a plant cell" or "find the missing angle". Up to 1,500 characters.</p>
     <textarea id="purpose" name="purpose" rows="3" maxlength="1500" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
   </div>
 
-  <h3 class="form-step"><span class="num" aria-hidden="true">2</span> Braille</h3>
   <div class="field{{ ' has-error' if 'code' in err }}">
     <label for="code">Braille code for words</label>
     <p class="hint" id="code-hint">English UEB is the usual choice. Pick another language when the page is written in it.</p>
@@ -52,10 +50,9 @@
     {% endfor %}
   </fieldset>
 
-  <h3 class="form-step"><span class="num" aria-hidden="true">3</span> Where to send your proof</h3>
   <div class="field{{ ' has-error' if 'email' in err }}">
     <label for="email">Email address</label>
-    <p class="hint" id="email-hint">We send your free proof and download link here, and only emails about your order.</p>
+    <p class="hint" id="email-hint">We send your proof and download link here.</p>
     {% if 'email' in err %}<p class="error" id="email-error">{{ err['email'] }}</p>{% endif %}
     <input type="email" id="email" name="email" autocomplete="email" value="{{ form.email or '' }}"
       aria-describedby="email-hint{{ ' email-error' if 'email' in err }}"{{ ' aria-invalid="true"'|safe if 'email' in err }}>
@@ -72,10 +69,7 @@
     <p class="hint">See how we handle and delete your uploads in our <a href="/privacy">privacy policy</a>.</p>
   </div>
 
-  <div class="submit-row">
-    <button type="submit" class="btn btn-blue btn-lg" aria-describedby="submit-hint">Get my free proof</button>
-    <p class="hint" id="submit-hint">Free. No payment details needed. Your proof is usually ready in a few minutes.</p>
-  </div>
+  <button type="submit" class="btn btn-blue btn-lg">Get my free proof</button>
   </div>
 </form>
 
