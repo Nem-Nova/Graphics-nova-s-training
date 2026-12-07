@@ -26,6 +26,8 @@ def site(tmp_path, monkeypatch):
     db._local.__dict__.clear()
     from app import jobs, paypal, main
     jobs._started = True            # no background thread; tests run conversions directly
+    from app import settings as _settings
+    _settings.set("ai_model", "claude-sonnet-5-5")   # tests mock Claude's API unless they choose another model
     calls = {"ai": [], "paypal": {}}
 
     def fake_ai(image_path, purpose="", feedback="", previous=None, **kw):
