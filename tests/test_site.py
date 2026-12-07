@@ -1729,3 +1729,15 @@ def test_outline_traced_from_ink(tmp_path):
     errs = [d[int(y), int(x)] for x, y in out]
     assert np.percentile(errs, 95) < 4          # within a few pixels of the printed coast
     assert not T.freeform([[0, 0], [100, 0], [100, 100], [0, 100]])
+
+
+def test_text_and_math_pieces_get_spaces_between_them():
+    """The model splits running text into word and math pieces without spaces ("where", m, "is the mass");
+    the braille must still read "where m is the mass", with no space before punctuation."""
+    from app.braille import rich_cells, needs_space
+    segs = [{"text": "where"}, {"text": "m", "mathml": "<math><mi>m</mi></math>"}, {"text": "is the mass,"}]
+    cells = rich_cells(segs)
+    zeros = [i for i, c in enumerate(cells) if c == 0]
+    assert len(zeros) >= 4                                     # where_m_is_the_mass
+    assert not needs_space({"text": "5"}, {"text": "%"}) and not needs_space({"text": "("}, {"text": "x"})
+    assert not needs_space({"text": "a "}, {"text": "b"}) and needs_space({"text": "a"}, {"text": "b"})

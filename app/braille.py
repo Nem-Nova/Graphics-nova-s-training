@@ -148,13 +148,36 @@ def math_cells(mathml: str, math_code: str = "ueb") -> tuple[int, ...]:
     return tuple(_uni_cells(r.stdout.strip().splitlines()[-1]))
 
 
+NO_SPACE_BEFORE = tuple(",.;:!?)]}%'\u2019\u201d")
+NO_SPACE_AFTER = tuple("([{$\u2018\u201c/-")
+
+
+def _seg_plain(seg):
+    import re as _re
+    t = seg.get("text") or ""
+    if not t.strip() and seg.get("mathml"):
+        t = _re.sub(r"<[^>]+>", "", seg["mathml"])
+    return t
+
+
+def needs_space(prev, nxt) -> bool:
+    """Whether a space belongs between two segments. The model splits running text into word and math pieces
+    and leaves the spaces between them to chance ("where", m, "is the mass"); readers need them."""
+    a, b = _seg_plain(prev), _seg_plain(nxt)
+    if not a or not b or a[-1].isspace() or b[0].isspace():
+        return False
+    return not (b.startswith(NO_SPACE_BEFORE) or a.endswith(NO_SPACE_AFTER))
+
+
 def rich_cells(segments, code: str = "ueb2", math_code: str = "ueb") -> list[int]:
     """Translate a list of text/math segments into one run of cells."""
     if isinstance(segments, str):
         segments = [{"text": segments}]
     has_text = any(s.get("text", "").strip() for s in segments)
     out: list[int] = []
-    for seg in segments:
+    for i, seg in enumerate(segments):
+        if i and needs_space(segments[i - 1], seg):
+            out.append(0)
         if "mathml" in seg and seg["mathml"]:
             try:
                 cells = list(math_cells(seg["mathml"], math_code))
