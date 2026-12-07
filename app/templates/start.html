@@ -7,7 +7,12 @@
 <section class="band start-band" aria-labelledby="order-title" id="order">
   <div class="wrap narrow">
     <h1 id="order-title">Start your order</h1>
-    <p>Your proof is free. You'll get a link by email so you can come back to it. <a href="/#pricing">Prices</a> · <a href="/#how">How it works</a></p>
+    <ul class="hero-points on-light" aria-label="Before you start">
+      <li>Free proof, no payment details</li>
+      <li>Pay only after you approve it</li>
+      <li>{{ dollars(config.FIRST_PAGE_CENTS) }} first page, {{ dollars(config.EXTRA_PAGE_CENTS) }} each page after</li>
+    </ul>
+    <p>We email you a link to your proof so you can come back to it. <a href="/#pricing">Prices</a> · <a href="/#how">How it works</a> · <a href="/#faq">Questions</a></p>
     {% include "_order_form.html" %}
   </div>
 </section>
