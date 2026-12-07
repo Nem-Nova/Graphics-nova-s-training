@@ -1018,6 +1018,62 @@ def rules_action(action: str = Form(""), rid: str = Form(""), text: str = Form("
     return back(url, err="Choose what to do with the rule.")
 
 
+# ------------------------------------------------------------------ Gemini key
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+
+def gemini_check(key: str) -> str:
+    """'' if Google accepts the key, else a plain explanation."""
+    import httpx
+    try:
+        r = httpx.get(GEMINI_MODELS_URL, headers={"x-goog-api-key": key}, timeout=20)
+    except Exception:
+        return "Couldn't reach Google just now. Try again in a minute."
+    if r.status_code == 200:
+        return ""
+    try:
+        detail = r.json().get("error", {}).get("message", "")[:200]
+    except Exception:
+        detail = ""
+    if r.status_code in (400, 401, 403):
+        return ("Google didn't accept that key" + (f": {detail}" if detail else ".") +
+                " Copy it again from the API Keys page in Google AI Studio.")
+    return f"Google answered with an error ({r.status_code}). Try again in a minute."
+
+
+@router.get("/gemini", response_class=HTMLResponse)
+def gemini_page(request: Request, msg: str = "", err: str = ""):
+    k = settings.get("gemini_key") or ""
+    return page(request, "admin_gemini.html", msg=msg, err=err, configured=bool(k), tail=k[-4:])
+
+
+@router.post("/gemini")
+async def gemini_save(request: Request):
+    form = await request.form()
+    action = form.get("action", "")
+    if action == "save":
+        key = (form.get("key") or "").strip()
+        if not key or len(key) < 20 or any(c.isspace() for c in key):
+            return back("/admin/gemini", err="That doesn't look like a whole key. Copy it again from Google AI Studio.")
+        problem = gemini_check(key)
+        if problem:
+            return back("/admin/gemini", err=problem)
+        settings.set("gemini_key", key)
+        admin_log("settings", "", "Gemini key saved")
+        return back("/admin/gemini", "Google accepted the key, and it's saved.")
+    if action == "test":
+        key = settings.get("gemini_key")
+        if not key:
+            return back("/admin/gemini", err="No key is saved yet.")
+        problem = gemini_check(key)
+        return back("/admin/gemini", err=problem) if problem else back("/admin/gemini", "The saved key works.")
+    if action == "remove":
+        settings.set("gemini_key", None)
+        admin_log("settings", "", "Gemini key removed")
+        return back("/admin/gemini", "Key removed.")
+    return back("/admin/gemini", err="Choose what to do.")
+
+
 # ------------------------------------------------------------------ phone alerts (Pushover)
 @router.get("/alerts", response_class=HTMLResponse)
 def alerts_page(request: Request, msg: str = "", err: str = ""):

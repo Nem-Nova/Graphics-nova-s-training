@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Admin: Gemini key{% endblock %}
+{% block main %}
+<h1>Gemini key</h1>
+{% include "_admin_nav.html" %}
+<p>A key for Google's Gemini AI, used to test Gemini against Claude on our test pages. Customers' pages keep using Claude until you choose otherwise.</p>
+<p>The Gemini key is <strong>{{ 'saved' if configured else 'not saved yet' }}</strong>{% if configured %}, ending in {{ tail }}{% endif %}.</p>
+
+<h2>Save a key</h2>
+<p>Paste the key you copied from Google AI Studio. The site checks it with Google before saving it.</p>
+<form method="post" action="/admin/gemini" autocomplete="off">
+  <input type="hidden" name="action" value="save">
+  <label for="gem-key">Gemini API key</label>
+  <input type="password" id="gem-key" name="key" maxlength="200" autocomplete="off">
+  <button type="submit">Check and save key</button>
+</form>
+{% if configured %}
+<h2>Check or remove</h2>
+<form method="post" action="/admin/gemini"><input type="hidden" name="action" value="test"><button type="submit">Check the saved key</button></form>
+<form method="post" action="/admin/gemini"><input type="hidden" name="action" value="remove"><button type="submit">Remove the key</button></form>
+{% endif %}
+{% endblock %}

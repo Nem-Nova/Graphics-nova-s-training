@@ -1756,3 +1756,18 @@ def test_model_choice_and_cost_per_model(site):
     assert abs(ai.usage_cost("claude-opus-5-5", u) - 6.0) < 1e-9
     _admin_post(client, "/admin/settings/model", model="claude-opus-5-5")
     assert ai.current_model() == "claude-opus-5-5"
+
+
+def test_gemini_key_page(site, monkeypatch):
+    """The admin saves a Gemini key only after Google accepts it; it can be checked and removed."""
+    from app import admin_routes, settings
+    client, jobs, calls, db = site
+    assert "Gemini API key" in client.get("/admin/gemini", auth=("nem", "testpass")).text
+    monkeypatch.setattr(admin_routes, "gemini_check", lambda k: "" if k == "AIzaGOODkey0123456789abcdef" else "Google didn't accept that key.")
+    r = _admin_post(client, "/admin/gemini", action="save", key="AIzaBADkey0123456789abcdefg")
+    assert "err=" in r.headers["location"] and not settings.get("gemini_key")
+    r = _admin_post(client, "/admin/gemini", action="save", key=" AIzaGOODkey0123456789abcdef ")
+    assert "err=" not in r.headers["location"] and settings.get("gemini_key") == "AIzaGOODkey0123456789abcdef"
+    assert "ending in cdef" in client.get("/admin/gemini", auth=("nem", "testpass")).text
+    _admin_post(client, "/admin/gemini", action="remove")
+    assert not settings.get("gemini_key")
