@@ -29,7 +29,7 @@ PALETTE = {
 }
 LINE_W = 0.6          # texture line width (mm): clearly thinner than outlines (1.0-1.5 mm)
 GAP = 1.6             # blank break between a texture and any other line (mm)
-LABEL_SPACE = 3.2     # blank space around braille inside a texture (mm, BANA: at least 3 mm)
+LABEL_SPACE = 4.5     # blank space around braille inside a texture (mm; BANA asks at least 3, readers found 3.2 too tight)
 MIN_AREA = 161.0      # smallest area worth texturing (mm^2): BANA 3.4.3.1, 1/4 square inch
 SWATCH_W, SWATCH_H = 25.4, 12.7   # key sample: 1 inch by 1/2 inch
 

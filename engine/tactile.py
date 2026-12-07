@@ -109,6 +109,36 @@ def cell_dots(mask, x, y):
             out.append((x + col*DOT_PITCH, y + row*DOT_PITCH))
     return out
 
+def wrap_cells(cells, max_cells=30):
+    """Braille cells word-wrapped into lines of at most max_cells. A word longer than a whole line (a web
+    address, a long formula) is divided across lines, so nothing runs past the margin."""
+    words, cur = [], []
+    for m in list(cells) + [0]:
+        if m == 0:
+            if cur:
+                words.append(cur); cur = []
+        else:
+            cur.append(m)
+    lines, line = [], []
+    for w in words:
+        while len(w) > max_cells:                    # too long for any line: fill this one and carry on
+            room = max_cells - (len(line) + 1 if line else 0)
+            if room < 4:
+                lines.append(line); line = []
+                room = max_cells
+            line = (line + [0] if line else []) + w[:room]
+            w = w[room:]
+            lines.append(line); line = []
+        if not w:
+            continue
+        if line and len(line) + 1 + len(w) > max_cells:
+            lines.append(line); line = []
+        line = line + [0] + w if line else list(w)
+    if line:
+        lines.append(line)
+    return lines
+
+
 def braille_size(cells):
     return (len(cells)-1)*CELL_PITCH + DOT_PITCH, 2*DOT_PITCH
 
@@ -157,16 +187,8 @@ class Page:
 
     def place_lines(self, text, x, y, max_cells=30):
         """Word-wrapped braille paragraph; returns the y below it."""
-        cells = self._cells(text); line = []; words = []; cur = []
-        for m in cells + [0]:
-            if m == 0:
-                if cur: words.append(cur); cur = []
-            else: cur.append(m)
-        for w in words:
-            if line and len(line) + 1 + len(w) > max_cells:
-                self.place_cells(line, x, y); y += LINE_PITCH; line = []
-            line = line + [0] + w if line else list(w)
-        if line: self.place_cells(line, x, y); y += LINE_PITCH
+        for line in wrap_cells(self._cells(text), max_cells):
+            self.place_cells(line, x, y); y += LINE_PITCH
         return y
 
     def place_cells(self, cells, x, y, register=True):
@@ -282,12 +304,16 @@ class Page:
         if leader and self.cross_ok and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
             # BANA's own examples run lead lines across petals and textures to keep a whole-word label
             # (Example 3-1); that is better than a 2-letter key. Lead lines still never cross each other.
+            self.crossed = getattr(self, "crossed", 0) + 1
             return True
         sym, kcells = self.key_symbol(name, cells)
         entry = (sym, cells)
-        if self._try_near(kcells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or \
-                self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER) or \
-                self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True):
+        placed = self._try_near(kcells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or \
+            self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER)
+        if not placed and self._try_leader(kcells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True):
+            placed = True
+            self.crossed = getattr(self, "crossed", 0) + 1
+        if placed:
             if entry not in self.key:
                 self.key.append(entry)
             return False

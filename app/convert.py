@@ -23,7 +23,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
 
 from engine import textures
-from engine.tactile import (Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
+from engine.tactile import (wrap_cells, Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
 from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH
@@ -289,6 +289,59 @@ def refine_scene(scene, image_path):
 
 
 # ---------------------------------------------------------------- layout
+def _lab_id(lb):
+    """A label's identity within its figure (its spot and words), for placing hard labels first."""
+    return (tuple(round(float(v), 1) for v in lb["anchor"]), plain_text(lb["segments"]))
+
+
+def edge_scale_numbers(fig):
+    """Coordinate grids: move the scale numbers from along the axes (inside the grid, where a braille number is
+    wider than a grid square and ends up as a letter key on a lead line) to just outside the grid: x values
+    under the bottom edge below their grid line, y values left of the left edge beside theirs. Returns True
+    when it moved them. The reader is told where they are."""
+    if fig.get("graph_type") != "coordinate_plane" or fig.get("_edge_numbers") is not None:
+        return bool(fig.get("_edge_numbers"))
+    fig["_edge_numbers"] = False
+    grid = [sh for sh in fig["shapes"] if sh.get("weight") == "grid" and len(sh.get("points") or []) >= 2]
+    if len(grid) < 4:
+        return False
+    G = np.array([q for sh in grid for q in sh["points"]], float)
+    gx0, gy0 = G.min(0); gx1, gy1 = G.max(0)
+    W, H = gx1 - gx0, gy1 - gy0
+    if W <= 0 or H <= 0:
+        return False
+    # the axes: the longest near-horizontal and near-vertical main lines
+    hz, vt = None, None
+    for sh in fig["shapes"]:
+        P = sh.get("points") or []
+        if sh.get("weight") not in ("main", "bold") or len(P) != 2 or sh["kind"] not in ("line", "arrow"):
+            continue
+        (x1, y1), (x2, y2) = P
+        if abs(y1 - y2) < 0.02 * H and abs(x1 - x2) > 0.6 * W:
+            hz = (y1 + y2) / 2 if hz is None or abs(x1 - x2) > 0 else hz
+        if abs(x1 - x2) < 0.02 * W and abs(y1 - y2) > 0.6 * H:
+            vt = (x1 + x2) / 2
+    if hz is None or vt is None:
+        return False
+    # only worth it when the axes run through the inside of the grid
+    if not (gy0 + 0.1 * H < hz < gy1 - 0.1 * H or gx0 + 0.1 * W < vt < gx1 - 0.1 * W):
+        return False
+    moved = 0
+    for lb in fig.get("labels", []):
+        plain = plain_text(lb["segments"])
+        if not _PURE_NUMBER.match(plain):
+            continue
+        ax, ay = lb["anchor"]
+        on_x = abs(ay - hz) < 0.07 * H
+        on_y = abs(ax - vt) < 0.07 * W
+        if on_x and (not on_y or plain.strip() in ("0", "0.0")):
+            lb["anchor"] = [ax, gy1]; lb["_side"] = 90; moved += 1
+        elif on_y:
+            lb["anchor"] = [gx0, ay]; lb["_side"] = 180; moved += 1
+    fig["_edge_numbers"] = moved >= 3
+    return fig["_edge_numbers"]
+
+
 def figure_bbox(fig):
     pts = []
     for sh in fig["shapes"]:
@@ -469,7 +522,7 @@ class Layout:
         y = MARGIN
         if self.title:        # BANA 5.3.1: the title is a centred heading
             tcells = self.cells([{"text": self.title}])
-            if len(tcells) <= 34:
+            if len(tcells) <= 30:                 # a centred title must fit between the margins
                 p.place_cells(tcells, (PAGE_W - braille_size(tcells)[0]) / 2, MARGIN)
                 y = MARGIN + LINE_PITCH
             else:
@@ -481,7 +534,11 @@ class Layout:
         self._row = None
 
     def room(self):
-        return PAGE_H - MARGIN - KEY_RESERVE - self.y
+        """Height left on this page above the space kept for its key: the usual reserve, or the key's real
+        height once a figure on the page has one (texture, line and symbol keys included)."""
+        p = self.page
+        need = max(KEY_RESERVE, p.key_height() + LINE_PITCH * 0.5 + 3) if self._has_key(p) else KEY_RESERVE
+        return PAGE_H - MARGIN - need - self.y
 
     def keep_with_figure(self, segments, fig):
         """A short heading right before a figure starts a new page with it, rather than being left
@@ -492,26 +549,54 @@ class Layout:
         if lines == 0 or lines > 3 or getattr(self.page, "closed", False) or self.y <= self.page.top + 1:
             return
         s_full, bh = self._scale(fig, MARGIN + self._num_w(fig), PAGE_W - MARGIN)
-        fig_h = bh * s_full * (0.7 if len(fig.get("labels", [])) <= 12 else 1) + 2*FIG_PAD
+        fig_h = bh * s_full * (0.7 if len(fig.get("labels", [])) <= 12 else 1) + self._pad2(fig)
         text_h = lines * LINE_PITCH
         full = PAGE_H - MARGIN - KEY_RESERVE - self.page.top
-        if text_h + fig_h > self.room() + (0 if self.page.key else KEY_RESERVE) and text_h + fig_h <= full:
+        if text_h + fig_h > self.room() + (0 if self._has_key(self.page) else KEY_RESERVE) and text_h + fig_h <= full:
             self.new_page()
 
     def add_text(self, segments):
         cells = self.cells(segments)
         if not cells:
             return
-        lines_needed = max(1, math.ceil(len(cells) / 30))
+        lines = wrap_cells(cells, 30)
         if getattr(self.page, "closed", False):
             self.new_page()
-        elif lines_needed * LINE_PITCH > self.room():
-            if not self.page.key and lines_needed * LINE_PITCH <= self.room() + KEY_RESERVE:
-                self.page.closed = True    # uses the key space, so nothing else goes on this page
-            else:
-                self.new_page()
         self._row = None
-        self.y = self.page.place_lines(cells, MARGIN, self.y) + LINE_PITCH * 0.3
+        i = 0
+        while i < len(lines):
+            rest = len(lines) - i
+            fit = int((self.room() + 0.01) // LINE_PITCH)
+            if rest > fit and not self._has_key(self.page) and rest * LINE_PITCH <= self.room() + KEY_RESERVE:
+                self.page.closed = True    # uses the key space, so nothing else goes on this page
+                fit = rest
+            if rest > fit:
+                # Doesn't fit: fill this page (never leaving a single line alone at either end) and carry on.
+                take = fit - 1 if rest - fit == 1 else fit
+                if take < 2 and self.y > self.page.top + 1:
+                    self.new_page()                    # too little room here: start the text on a fresh page
+                    continue
+                take = max(1, take)
+                for line in lines[i:i + take]:
+                    self.page.place_cells(line, MARGIN, self.y); self.y += LINE_PITCH
+                i += take
+                self.new_page()
+                continue
+            for line in lines[i:]:
+                self.page.place_cells(line, MARGIN, self.y); self.y += LINE_PITCH
+            i = len(lines)
+        self.y += LINE_PITCH * 0.3
+
+    def _tn_cells(self, fig):
+        t = fig.get("_tn")
+        return (TN_OPEN + self.cells([{"text": t}]) + TN_CLOSE) if t else []
+
+    def _pad2(self, fig):
+        """Space a figure needs above and below its drawing: padding, plus its own note's lines when it has one
+        (a note that belongs to the figure is drawn with it, so it can't be left behind on another page)."""
+        n = len(wrap_cells(self._tn_cells(fig), 30))
+        below = LINE_PITCH if fig.get("_edge_numbers") else 0.0       # the grid's x numbers under its bottom edge
+        return 2*FIG_PAD + below + (n * LINE_PITCH + LINE_PITCH * 0.3 if n else 0.0)
 
     def add_tn(self, text):
         """A short transcriber's note line (UEB indicators) before a graphic (BANA 5.6.4, 3.5.2)."""
@@ -525,9 +610,9 @@ class Layout:
         """Scale for a figure drawn between x_left and x_right. Size targets never depend on the column."""
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
-        avail_w = x_right - 6 - x_left - 2 * self._edge_room(fig)
+        avail_w = x_right - 6 - x_left - sum(self._edge_rooms(fig))
         s = min(avail_w / bw, target_long_side(fig) / max(bw, bh))
-        full_h = PAGE_H - MARGIN - key_reserve(fig) - self.pages[-1].top - 2*FIG_PAD
+        full_h = PAGE_H - MARGIN - key_reserve(fig) - self.pages[-1].top - self._pad2(fig)
         return min(s, full_h / bh), bh
 
     def _num_w(self, fig):
@@ -539,17 +624,24 @@ class Layout:
     def _long_num(self, fig):
         return bool(fig.get("number")) and len(self.cells([{"text": fig["number"]}])) > 6
 
-    def _edge_room(self, fig):
-        """Width kept beside a figure for labels that sit on its left or right edge (axis numbers,
-        names beside a map), so they can go next to their spot instead of into the key."""
+    def _edge_rooms(self, fig):
+        """Width kept left and right of a figure for labels that sit on that edge (axis numbers, names beside a
+        map), so they can go next to their spot instead of into the key. Each side gets only what its own
+        labels need: a grid's numbers on the left don't take width from the right as well."""
         (mx, _), (Mx, _) = figure_bbox(fig)
         bw = max(Mx - mx, 1)
-        w = 0.0
+        left = right = 0.0
         for lb in fig.get("labels", []):
             x = lb["anchor"][0]
-            if x - mx < 0.04 * bw or Mx - x < 0.04 * bw:
-                w = max(w, len(self.cells(lb["segments"])) * CELL_PITCH + 3)
-        return min(w, 24.0)                  # measured: larger caps push more labels into keys
+            w = len(self.cells(lb["segments"])) * CELL_PITCH + 3
+            if x - mx < 0.04 * bw:
+                left = max(left, w)
+            elif Mx - x < 0.04 * bw:
+                right = max(right, w)
+        return min(left, 24.0), min(right, 24.0)   # measured: larger caps push more labels into keys
+
+    def _edge_room(self, fig):
+        return max(self._edge_rooms(fig))
 
     def _label_room(self, fig):
         w = 0.0
@@ -567,8 +659,8 @@ class Layout:
             # that makes it at least a third bigger; the text stays before it.
             (mx, my), (Mx, My) = figure_bbox(fig)
             bw = max(Mx - mx, 1)
-            fresh_h = PAGE_H - MARGIN - key_reserve(fig) - (MARGIN + LINE_PITCH * 1.6) - 2*FIG_PAD
-            s_fresh = min((PAGE_W - MARGIN - 6 - MARGIN - num_w - 2 * self._edge_room(fig)) / bw,
+            fresh_h = PAGE_H - MARGIN - key_reserve(fig) - (MARGIN + LINE_PITCH * 1.6) - self._pad2(fig)
+            s_fresh = min((PAGE_W - MARGIN - 6 - MARGIN - num_w - sum(self._edge_rooms(fig))) / bw,
                           target_long_side(fig) / max(bw, bh), fresh_h / bh)
             if s_fresh > 1.33 * s_full:
                 self.new_page()
@@ -578,7 +670,7 @@ class Layout:
                 and not getattr(self.page, "closed", False) and self.y > self.page.top + 1):
             # A page's only figure may shrink a little (never below 70%) to sit under its instructions
             # instead of leaving them alone on a page.
-            room = self.room() - 2*FIG_PAD
+            room = self.room() - self._pad2(fig)
             if bh * s_full > room and room >= 0.7 * bh * s_full:
                 s_full = room / bh
         prev = getattr(self, "_row", None)
@@ -587,7 +679,7 @@ class Layout:
             (mx, _), (Mx, _) = figure_bbox(fig)
             fits_w = ((Mx - mx) * s_full + 6 + 6 <= PAGE_W - MARGIN - col_l   # number goes above
                       and not self._long_num(fig))
-            fits_h = bh * s_full + 2*FIG_PAD + LINE_PITCH <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
+            fits_h = bh * s_full + self._pad2(fig) + LINE_PITCH <= PAGE_H - MARGIN - KEY_RESERVE - prev["top"]
             if fits_w and fits_h:
                 trial = copy.deepcopy(self.page)
                 n_notes = len(self.notes)
@@ -601,20 +693,20 @@ class Layout:
         fig_h = bh * s_full
         if getattr(self.page, "closed", False):
             self.new_page()
-        elif fig_h + 2*FIG_PAD > self.room():
+        elif fig_h + self._pad2(fig) > self.room():
             # Try the space kept for a key: fine if this figure needs no key and the page checks clean.
-            if self.y > self.page.top + 1 and fig_h + 2*FIG_PAD <= self.room() + KEY_RESERVE:
+            if self.y > self.page.top + 1 and fig_h + self._pad2(fig) <= self.room() + KEY_RESERVE:
                 trial = copy.deepcopy(self.page)
                 n_notes = len(self.notes)
                 h = self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, self.y, s_full)
-                if not trial.key and len(self.notes) == n_notes and self._clear(trial):
+                if not self._has_key(trial) and len(self.notes) == n_notes and self._clear(trial):
                     trial.closed = True
                     self.pages[-1] = self.page = trial
                     self.y += h
                     self._row = None
                     return
                 del self.notes[n_notes:]
-            if self.y > self.page.top + 1 or self.page.key:
+            if self.y > self.page.top + 1 or self._has_key(self.page):
                 self.new_page()
         top = self.y
         # Draw in the left half when narrow enough, so the next figure can sit beside it.
@@ -622,7 +714,7 @@ class Layout:
         half_r = PAGE_W / 2 - 2
         narrow = ((Mx - mx) * s_full + 6 + 6 <= half_r - MARGIN               # number goes above
                   and not self._long_num(fig) and self._side_ok(fig))
-        if narrow and bh * s_full + 2*FIG_PAD + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
+        if narrow and bh * s_full + self._pad2(fig) + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
             trial = copy.deepcopy(self.page)
             n_notes = len(self.notes)
             h = self._draw(trial, fig, MARGIN, half_r, top, s_full, num_above=True)
@@ -632,9 +724,26 @@ class Layout:
                 self._row = {"page": self.page, "top": top}
                 return
             del self.notes[n_notes:]
+        before = copy.deepcopy(self.page) if top > self.page.top + 1 else None
+        n_notes = len(self.notes)
         s_best = self._best_scale(fig, top, s_full)
         self.y = top + self._draw(self.page, fig, MARGIN, PAGE_W - MARGIN, top, s_best)
         self._row = None
+        if before is not None and self._key_off_page(self.page):
+            # The text above leaves no room for this figure's key, which would go on a page of its own, away
+            # from the drawing. Start the figure on a fresh page instead, if the key then fits with it.
+            kept = (self.page, self.y, list(self.notes))
+            self.pages[-1] = self.page = before
+            del self.notes[n_notes:]
+            self.new_page()
+            top = self.y
+            s_new = self._best_scale(fig, top, self._scale(fig, MARGIN + num_w, PAGE_W - MARGIN)[0])
+            self.y = top + self._draw(self.page, fig, MARGIN, PAGE_W - MARGIN, top, s_new)
+            if self._key_off_page(self.page):
+                self.pages.pop()                        # no better: put it back as it was
+                self.pages[-1], self.y, self.notes[:] = kept[0], kept[1], kept[2]
+                self.page = kept[0]
+            self._row = None
 
     def _best_scale(self, fig, top, s_default):
         """Try the figure at a few sizes, up to the full page width, and keep the one that writes the most
@@ -644,11 +753,16 @@ class Layout:
         (mx, my), (Mx, My) = figure_bbox(fig)
         bw, bh = max(Mx - mx, 1), max(My - my, 1)
         x_left = MARGIN + self._num_w(fig)
-        room_h = PAGE_H - MARGIN - key_reserve(fig) - top - 2*FIG_PAD
+        room_h = PAGE_H - MARGIN - key_reserve(fig) - top - self._pad2(fig)
         s_wide = min((PAGE_W - MARGIN - 6 - x_left) / bw, target_long_side(fig) / max(bw, bh), room_h / bh)
-        if fig.get("_same_size"):
-            return s_default
-        cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2)}
+        if fig.get("_same_size") and fig["_same_size"] < 150:
+            return s_default                 # figures compared side by side keep one size
+        # Also try the drawing taller, into the space kept for a key: kept only if no key turns out to be needed
+        # (the trial's cost counts a key pushed off the page).
+        room_t = PAGE_H - MARGIN - top - self._pad2(fig)
+        s_tall = min((PAGE_W - MARGIN - 6 - x_left - sum(self._edge_rooms(fig))) / bw,
+                     target_long_side(fig) / max(bw, bh), room_t / bh)
+        cands = {(round(c, 5), 0.0) for c in (s_default, s_wide, (s_default + s_wide) / 2, s_tall)}
         left = [lb for lb in fig.get("labels", []) if abs(lb["anchor"][0] - mx) < 0.06 * bw]
         if left:
             # Names at the left edge (bar names, row names) need room beside the drawing: keep a column for
@@ -666,32 +780,54 @@ class Layout:
         min_s = 90.0 / max(bw, bh)                       # never below 9 cm on the long side
         cands = [cd + (1.0,) if len(cd) == 2 else cd for cd in cands]
         cands = sorted(((c, r, xr) for c, r, xr in cands if c > 0 and c >= min(min_s * (0.6 if r else 1.0), s_default)
-                        and bh * c + 2*FIG_PAD <= self.room() + 0.5), reverse=True)
+                        and bh * c + self._pad2(fig) <= self.room() + KEY_RESERVE + 0.5), reverse=True)
         fig.pop("_left_room", None); fig.pop("_xr", None)
-        if len(cands) <= 1:
+        if not cands:
             return s_default
         best = None
         for c, r, xr in cands:
-            trial = copy.deepcopy(self.page)
-            n_notes, n_key, n_lead = len(self.notes), len(trial.key), len(trial.leaders)
             fig["_left_room"], fig["_xr"] = r, xr
-            try:
-                self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, top, c)
-            except Exception:
-                del self.notes[n_notes:]
-                continue
-            bad = [n for n in self.notes[n_notes:] if "could not" in n or "on top of lines" in n]
-            cost = (len(trial.key) - n_key) + 3 * len(bad) + 2 * getattr(trial, "over_lines", 0)
-            cost += 0.25 * (len(trial.leaders) - n_lead)       # a label on its spot beats one on a lead line
-            cost += 0 if self._clear(trial) else 3
-            del self.notes[n_notes:]
-            if best is None or cost < best[0]:
-                best = (cost, c, r, xr)
+            first = set()
+            for attempt in range(3):
+                # Labels are placed one by one, so an early label can take the only spot a later one had.
+                # Try again with the labels that ended up keyed placed first, and keep the better result.
+                fig["_lab_first"] = first
+                cost = self._trial_cost(fig, top, c)
+                if cost is None:
+                    break
+                if best is None or cost < best[0]:
+                    best = (cost, c, r, xr, set(first))
+                keyed = set(fig.get("_lab_keyed") or ())
+                if not keyed or keyed <= first:
+                    break
+                first = first | keyed
         if not best:
-            fig.pop("_left_room", None); fig.pop("_xr", None)
+            fig.pop("_left_room", None); fig.pop("_xr", None); fig.pop("_lab_first", None)
             return s_default
-        fig["_left_room"], fig["_xr"] = best[2], best[3]
+        fig["_left_room"], fig["_xr"], fig["_lab_first"] = best[2], best[3], best[4]
         return best[1]
+
+    def _trial_cost(self, fig, top, c):
+        """How bad the figure comes out at scale c, drawn on a copy of the page; None if it can't be drawn.
+        Each letter key, each lead line forced across the drawing and a key pushed off the drawing's page
+        count against it (the faults blind graders marked down most)."""
+        trial = copy.deepcopy(self.page)
+        n_notes, n_key, n_lead = len(self.notes), len(trial.key), len(trial.leaders)
+        n_cross = getattr(trial, "crossed", 0)
+        try:
+            self._draw(trial, fig, MARGIN, PAGE_W - MARGIN, top, c)
+        except Exception:
+            del self.notes[n_notes:]
+            return None
+        bad = [n for n in self.notes[n_notes:] if "could not" in n or "on top of lines" in n]
+        cost = (len(trial.key) - n_key) + 3 * len(bad) + 2 * getattr(trial, "over_lines", 0)
+        cost += 0.25 * (len(trial.leaders) - n_lead)       # a label on its spot beats one on a lead line
+        cost += 1.0 * (getattr(trial, "crossed", 0) - n_cross)
+        cost += 0 if self._clear(trial) else 3
+        if self._has_key(trial) and self._content_bottom(trial) + 3 + trial.key_height() + LINE_PITCH * 0.5 > PAGE_H - MARGIN:
+            cost += 4                                       # its key would have to go on a page of its own
+        del self.notes[n_notes:]
+        return cost
 
     @staticmethod
     def _clear(page):
@@ -718,6 +854,11 @@ class Layout:
         x_left = x0 + (6 if num_above else self._num_w(fig))
         avail_w = x1 - 6 - x_left
         fig_h = bh * s
+        tn = self._tn_cells(fig)
+        tn_h = 0.0
+        if tn:
+            new_top = p.place_lines(tn, x0, top, max_cells=min(30, int((x1 - x0) // CELL_PITCH))) + LINE_PITCH * 0.3
+            tn_h, top = new_top - top, new_top
         if has_num:
             p.place_text(self.cells([{"text": fig["number"]}]), x0, top)
         if num_above and has_num:
@@ -725,7 +866,8 @@ class Layout:
             fig_h += LINE_PITCH
         # BANA 2.7: at the left margin, not centred (a little room is kept for labels on the left edge)
         sx = s * (fig.get("_xr") or 1.0)          # charts may be narrowed without changing their height
-        ox = x_left + max(min((avail_w - bw*sx) / 2, 18.0), fig.get("_left_room") or 0.0)
+        slack = max(avail_w - bw*sx, 0.0)
+        ox = x_left + max(min(slack / 2, 18.0), fig.get("_left_room") or 0.0, min(self._edge_rooms(fig)[0], slack))
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*sx, oy + (pt[1]-my)*s)
         textured = []          # (outline in mm, texture, meaning): filled after labels are placed
@@ -816,6 +958,8 @@ class Layout:
                     if entry not in p.pkey:
                         p.pkey.append(entry)
         extra = 16.0 if fig.get("graph_type") in ("number_line", "box_plot", "line_plot") else 0.0   # numbers below
+        if fig.get("_edge_numbers"):
+            extra = max(extra, LINE_PITCH + 2.0)                       # a grid's x numbers under its bottom edge
         p.bounds = (x0, top, x1, min(top + fig_h + 2*pad + extra, PAGE_H - MARGIN - KEY_RESERVE))
         no_num = fig.get("graph_type") in NO_NUMERIC_INDICATOR
         p.keygen = map_keygen if fig.get("graph_type") == "map" else None
@@ -828,7 +972,11 @@ class Layout:
                 if abs(x1 - x2) < 1.0 and abs(y1 - y2) < 20:
                     ticks.append(((x1 + x2) / 2, min(y1, y2), max(y1, y2)))
         p.cross_ok = gt in ("biology", "map", "physics", "other", "none", None) or fig.get("kind") == "artwork"
-        for lb in self._thin_axis_numbers(fig, T):
+        first = fig.get("_lab_first") or set()
+        todo = self._thin_axis_numbers(fig, T)
+        todo = [lb for lb in todo if _lab_id(lb) in first] + [lb for lb in todo if _lab_id(lb) not in first]
+        fig["_lab_keyed"] = set()
+        for lb in todo:
             try:
                 cells = self.cells(lb["segments"])
                 plain = plain_text(lb["segments"])
@@ -842,6 +990,8 @@ class Layout:
                 if gt in ("number_line", "box_plot", "line_plot"):
                     above = bool(_re.match(r"^\(?[A-Za-z]\)?$|^[\[\]()]$|^\+", plain))   # point letters, brackets, jumps
                     p.prefer = 270 if above else 90
+                if lb.get("_side") is not None:
+                    p.prefer = lb["_side"]          # a grid's scale number moved outside the grid
                 if no_num and _PURE_NUMBER.match(plain):
                     cells = [m for m in cells if m != NUM_IND]    # BANA: no numeric indicator on these graphs
                 if cells:
@@ -851,8 +1001,10 @@ class Layout:
                         near = [t for t in ticks if abs(t[0] - ax) < 2.5 and t[1] - 1 <= ay <= t[2] + 1]
                         if near:
                             ay = max(t[2] for t in near) if p.prefer == 90 else min(t[1] for t in near)
-                    p.label(cells, ax, ay, name=plain)
+                    if not p.label(cells, ax, ay, name=plain):
+                        fig["_lab_keyed"].add(_lab_id(lb))
             except RuntimeError:
+                fig["_lab_keyed"].add(_lab_id(lb))
                 self.notes.append("A label could not be placed clearly and needs review.")
         p.prefer, p.cross_ok = None, True
         if getattr(p, "over_lines", 0):
@@ -875,7 +1027,7 @@ class Layout:
                     p.pkey.append(("filled_circle", 4.0, self.cells([{"text": meaning_orig}])))
             else:
                 self.notes.append("An area was too small for a texture, so it is shown as an outline.")
-        return fig_h + 2*pad
+        return fig_h + 2*pad + tn_h
 
     @staticmethod
     def _mark_small_area(p, outline):
@@ -924,7 +1076,7 @@ class Layout:
                 spacing = sorted(gaps)[len(gaps) // 2]
                 if spacing <= 0:
                     continue
-                need = (max(t[3] for t in g) * CELL_PITCH + 4.8) if axis == 0 else 9.5
+                need = (max(t[3] for t in g) * CELL_PITCH + 4.8) if axis == 0 else LINE_PITCH + 0.6   # one braille line each
                 if spacing >= need:
                     continue
                 if value_axis_only and not any(t[4].strip("° ") in ("0", "0.0") for t in g):
@@ -991,6 +1143,10 @@ class Layout:
     def _content_bottom(self, p):
         ys = [y for pts, *_ in p.strokes for _, y in pts] + [y for _, y in p.dots]
         return max(ys) if ys else p.top
+
+    def _key_off_page(self, p):
+        """Whether p's key can't go at the top of its page with the drawing (so it would get a page of its own)."""
+        return self._has_key(p) and self._content_bottom(p) + 3 + p.key_height() + LINE_PITCH * 0.5 > PAGE_H - MARGIN
 
     @staticmethod
     def _has_key(p):
@@ -1072,6 +1228,7 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
     # answer-choice diagrams) are drawn at the same size, the larger of their sizes.
     sizes = []
     for f in figs:
+        edge_scale_numbers(f)
         (mx, my), (Mx, My) = figure_bbox(f)
         sizes.append((max(Mx - mx, 1), max(My - my, 1)))
     for i, f in enumerate(figs):
@@ -1091,6 +1248,8 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                 lay.keep_with_figure(it["segments"], nxt)
             lay.add_text(it["segments"])
         elif it["type"] == "figure" and it.get("shapes"):
+            if it.get("_edge_numbers") and lay.english:
+                it["_tn"] = "The scale numbers are along the bottom and left edges of the grid."
             if it.get("measure"):
                 lay.notes.append("A drawing that is meant to be measured is not at its print size, so a ruler "
                                  "or protractor reading will differ from print. Use the lengths and angles "
