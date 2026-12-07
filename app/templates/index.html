@@ -27,15 +27,14 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap hero-grid">
     <div>
-      <p class="eyebrow">A Nova's Training service</p>
-      <h1 id="hero-title">Tactile graphics from your worksheets, ready in minutes</h1>
-      <p class="lead">Upload a worksheet, diagram, chart or photo. Get back a clean tactile graphic with braille labels in UEB or Nemeth, ready for swell paper or a graphics embosser.</p>
-      <p class="cta-row"><a class="btn btn-white" href="/start">Get my free proof</a> <a class="btn btn-outline" href="#how">See how it works</a></p>
-      <ul class="hero-points">
-        <li>Free proof before you pay</li>
-        <li>{{ dollars(config.FIRST_PAGE_CENTS) }} first page, {{ dollars(config.EXTRA_PAGE_CENTS) }} each page after</li>
-        <li>No charge for pages we can't convert</li>
-        <li>Printed copies by mail: coming soon</li>
+      <p class="eyebrow">Tactile graphics service by Nova's Training</p>
+      <h1 id="hero-title">Turn any worksheet into a tactile graphic, in minutes</h1>
+      <p class="lead">Upload a photo, scan or PDF of a worksheet, diagram, chart or drawing. We send back a print-ready tactile graphic with braille labels in UEB or Nemeth, for swell paper or a graphics embosser.</p>
+      <p class="cta-row"><a class="btn btn-white btn-lg" href="/start">Get my free proof</a> <a class="btn btn-outline" href="#example">See an example</a></p>
+      <ul class="hero-points" aria-label="Why it's safe to try">
+        <li>Free proof, no payment details</li>
+        <li>Pay only after you approve it</li>
+        <li>From {{ dollars(config.FIRST_PAGE_CENTS) }} a page</li>
       </ul>
     </div>
     <figure class="sample">
@@ -45,63 +44,93 @@
   </div>
 </section>
 
-<section class="band light" aria-labelledby="who-title">
-  <div class="wrap">
-    <h2 id="who-title">Stop spending your evenings making tactile graphics by hand</h2>
-    <p class="section-lead">Making one good tactile graphic can take an hour or more of tracing, labeling and checking braille spacing. We do that work for you, so you can spend your time teaching.</p>
-    <ul class="cards">
-      <li class="card"><h3>Teachers of students with visual impairments</h3><p>Turn tomorrow's math and science worksheets into tactile graphics the night before, not the week before.</p></li>
-      <li class="card"><h3>Classroom teachers and paraeducators</h3><p>Give your blind student the same diagram the rest of the class has, without waiting on the braille center.</p></li>
-      <li class="card"><h3>Parents and families</h3><p>Help with homework by making the graph or map your child needs, from a phone photo.</p></li>
-      <li class="card"><h3>Transcribers and agencies</h3><p>Get a solid first draft of graphics with braille labels placed and spaced, ready for you to finish.</p></li>
-    </ul>
-  </div>
-</section>
-
-<section class="band" aria-labelledby="kids-title" id="drawings">
-  <div class="wrap about-grid">
-    <div>
-      <h2 id="kids-title">Feel your child's drawing come to life</h2>
-      <p>Your kid just handed you a masterpiece. Snap a photo, and we'll turn it into a raised picture you can explore with your fingers: traced from their own lines, not clip art, with everything they drew labeled in braille, like "sun", "house" or "mom".</p>
-      <p>Perfect for blind and low-vision parents and grandparents, and for blind kids who want to feel what a brother, sister or classmate drew. Same price as any page, with a free proof first.</p>
-      <p class="cta-row"><a class="btn btn-blue" href="/start?for=drawing">Upload a drawing</a></p>
-    </div>
-    <img src="/static/drawing-pair.png" width="1253" height="520" alt="Before and after. On the left, a child's colored-pencil drawing of a bus with round wheels, windows and two antennas. On the right, the tactile version: the same bus in thick raised outlines, with the windows, wheels and antennas where the child drew them, braille labels, and a braille key below.">
-  </div>
+<section class="trust-strip" aria-label="Standards we follow">
+  <ul class="wrap trust-list">
+    <li><strong>UEB and Nemeth</strong> math and words, about 60 languages</li>
+    <li><strong>BANA guidelines</strong> for clear, uncluttered graphics</li>
+    <li><strong>Swell paper and embossers</strong> print-ready PDF</li>
+    <li><strong>Made by AT professionals</strong> in the blindness field</li>
+  </ul>
 </section>
 
 <section class="band" aria-labelledby="how-title" id="how">
   <div class="wrap">
-    <h2 id="how-title">How it works</h2>
-    <ol class="steps">
-      <li><h3>Upload your page</h3><p>Send a photo, scan or PDF. Tell us what the reader needs to learn from it, if you like.</p></li>
-      <li><h3>We build the tactile graphic</h3><p>Our system redraws the picture with thick, clear lines, removes clutter and adds braille labels in the code you chose.</p></li>
-      <li><h3>Check your free proof</h3><p>See every page before you pay. Ask for changes in plain words, up to {{ config.MAX_REVISIONS }} times at no cost.</p></li>
-      <li><h3>Pay and print</h3><p>Pay with PayPal or a page pack, then download a print-ready PDF for swell paper or your embosser.</p></li>
+    <h2 id="how-title">Three steps, and you only pay at the end</h2>
+    <ol class="steps three">
+      <li><h3>Upload your page</h3><p>A phone photo, scan or PDF. Add what the reader needs to learn from it, if you like.</p></li>
+      <li><h3>Check your free proof</h3><p>In a few minutes, see every page. Ask for changes in plain words, up to {{ config.MAX_REVISIONS }} times, free.</p></li>
+      <li><h3>Pay and print</h3><p>Pay with PayPal or a page pack, then print on swell paper or your embosser.</p></li>
     </ol>
+    <p class="cta-row center"><a class="btn btn-blue btn-lg" href="/start">Upload a page</a></p>
   </div>
 </section>
 
-<section class="band light" aria-labelledby="about-title">
-  <div class="wrap about-grid">
-    <div>
-      <h2 id="about-title">Made by assistive technology professionals, not a print shop</h2>
-      <p>Nova's Training has spent over a decade helping blind, low-vision and multi-disabled learners, and the teachers and families who work with them, use technology with confidence. This service grew out of that work.</p>
-      <p>Every tactile graphic follows the rules that braille readers and teachers of the visually impaired rely on: BANA tactile graphics guidelines, Library of Congress braille spacing, and real UEB and Nemeth translation. Before you see your proof, our software measures the space around every braille label so it stays clear of the lines you need to feel.</p>
-      <p><a href="https://novastraining.com/about-us/">Meet the team at Nova's Training</a></p>
+<section class="band light" aria-labelledby="example-title" id="example">
+  <div class="wrap">
+    <h2 id="example-title">See what you get</h2>
+    <p class="section-lead">We redraw the picture with thick, clear lines, take out the clutter, and place every braille label where it can be read, with leader lines or a key when space is tight.</p>
+    <div class="about-grid" id="drawings">
+      <img src="/static/drawing-pair.png" width="1253" height="520" alt="Before and after. On the left, a child's colored-pencil drawing of a bus with round wheels, windows and two antennas. On the right, the tactile version: the same bus in thick raised outlines, with the windows, wheels and antennas where the child drew them, braille labels, and a braille key below.">
+      <div>
+        <h3 class="h3-plain">Feel your child's drawing come to life</h3>
+        <p>Snap a photo of your kid's masterpiece. We trace their own lines, not clip art, and label what they drew in braille, like "sun", "house" or "mom". Perfect for blind parents and grandparents, and for blind kids who want to feel a sibling's drawing.</p>
+        <p><a class="btn btn-ghost" href="/start?for=drawing">Upload a drawing</a></p>
+      </div>
     </div>
-    <ul class="stat-list">
-      <li><strong>Certified assistive technology instructor</strong>Led by Nem Novakovic, who teaches screen readers, magnification and braille technology one on one.</li>
-      <li><strong>Over 10 years in the blindness field</strong>Training students, educators, rehabilitation professionals and employers.</li>
-      <li><strong>Checked before you pay</strong>A free proof for every order, and up to {{ config.MAX_REVISIONS }} free rounds of changes in plain words.</li>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="who-title">
+  <div class="wrap">
+    <h2 id="who-title">Stop spending your evenings making tactile graphics by hand</h2>
+    <p class="section-lead">One good tactile graphic can take an hour of tracing, labeling and checking braille spacing. We do that part, so you can teach.</p>
+    <ul class="cards compact">
+      <li class="card"><h3>Teachers of the visually impaired</h3><p>Tomorrow's math and science pages, ready tonight.</p></li>
+      <li class="card"><h3>Classroom teachers and paras</h3><p>The same diagram the class has, without waiting on the braille center.</p></li>
+      <li class="card"><h3>Parents and families</h3><p>Homework graphs and maps from a phone photo.</p></li>
+      <li class="card"><h3>Transcribers and agencies</h3><p>A solid first draft with labels placed and spaced.</p></li>
     </ul>
   </div>
 </section>
 
-<section class="band" aria-labelledby="get-title">
-  <div class="wrap two-col">
-    <div>
-      <h2 id="get-title">What you get</h2>
+<section class="band light" aria-labelledby="price-title" id="pricing">
+  <div class="wrap">
+    <h2 id="price-title">Simple pricing, no minimum</h2>
+    <p class="section-lead">Every order starts with a free proof. You pay only for pages we can convert, and only after you approve them.</p>
+    <ul class="cards prices">
+      <li class="card price-card featured">
+        <p class="badge">Most people start here</p>
+        <h3>Pay as you go</h3>
+        <p class="price">{{ dollars(config.FIRST_PAGE_CENTS) }} <span>first page</span></p>
+        <p>{{ dollars(config.EXTRA_PAGE_CENTS) }} for each additional page in the same order.</p>
+        <a class="btn btn-blue" href="/start">Get my free proof</a>
+      </li>
+      {% for k, p in config.PACKS.items() %}
+      <li class="card price-card">
+        <h3>{{ p.name }}</h3>
+        <p class="price">{{ dollars(p.cents) }} <span>{{ dollars((p.cents / p.pages)|round|int) }} a page</span></p>
+        <p>Use the pages on any order. They never expire.</p>
+        <a class="btn btn-ghost" href="/packs">Buy the {{ p.name }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="small-print">School purchase order? Email <a href="mailto:info@novastraining.com">info@novastraining.com</a> for an invoice. No equipment? <a href="/mailed-copies">Mailed printed copies are coming soon</a>.</p>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="order-title" id="order">
+  <div class="wrap narrow">
+    <h2 id="order-title">Start your order: the proof is free</h2>
+    <p>No account and no payment details. We email you a link to your proof so you can come back to it.</p>
+    {% include "_order_form.html" %}
+  </div>
+</section>
+
+<section class="band light" aria-labelledby="more-title" id="details">
+  <div class="wrap narrow">
+    <h2 id="more-title">The details</h2>
+    <details class="more">
+      <summary>What every tactile graphic includes</summary>
       <ul class="checks">
         <li>Braille labels in UEB (contracted or uncontracted) or about 60 other languages, with math in UEB or Nemeth</li>
         <li>Library of Congress braille spacing, sized for swell paper and embossers</li>
@@ -110,64 +139,35 @@
         <li>Right-angle marks, arrows and problem numbers kept in reading order</li>
         <li>Large figures split across pages instead of shrunk until they can't be felt</li>
       </ul>
-    </div>
-    <div>
-      <h2>Works with</h2>
+    </details>
+    <details class="more">
+      <summary>What works best, and what we may simplify</summary>
       <ul class="checks">
         <li>Math and geometry worksheets</li>
         <li>Graphs, charts and number lines</li>
         <li>Science diagrams and simple maps</li>
+        <li>Children's drawings</li>
         <li>Phone photos, scans, JPG, PNG, iPhone (HEIC) photos and PDFs</li>
       </ul>
       <p>Very busy pictures, like a full-color photo of a city street, may be simplified or declined. If we can't make a clear tactile graphic, you aren't charged.</p>
-    </div>
+    </details>
+    <details class="more">
+      <summary>Who makes this</summary>
+      <p>Nova's Training has spent over a decade helping blind, low-vision and multi-disabled learners, and the teachers and families who work with them, use technology with confidence. This service grew out of that work, and is led by Nem Novakovic, a certified assistive technology instructor who teaches screen readers, magnification and braille technology one on one.</p>
+      <p>Every graphic follows the rules braille readers and teachers of the visually impaired rely on: BANA tactile graphics guidelines, Library of Congress braille spacing, and real UEB and Nemeth translation. Before you see your proof, our software measures the space around every braille label so it stays clear of the lines you need to feel.</p>
+      <p><a href="https://novastraining.com/about-us/">Meet the team at Nova's Training</a></p>
+    </details>
   </div>
 </section>
 
-<section class="band light" aria-labelledby="price-title" id="pricing">
-  <div class="wrap">
-    <h2 id="price-title">Simple pricing, no minimum</h2>
-    <p class="section-lead">One page is fine. You only pay for pages we can convert, and only after you approve the proof.</p>
-    <ul class="cards prices">
-      <li class="card price-card">
-        <h3>Pay as you go</h3>
-        <p class="price">{{ dollars(config.FIRST_PAGE_CENTS) }} <span>first page</span></p>
-        <p>{{ dollars(config.EXTRA_PAGE_CENTS) }} for each additional page in the same order.</p>
-        <a class="btn btn-blue" href="/start">Start an order</a>
-      </li>
-      {% for k, p in config.PACKS.items() %}
-      <li class="card price-card">
-        <h3>{{ p.name }}</h3>
-        <p class="price">{{ dollars(p.cents) }} <span>{{ dollars((p.cents / p.pages)|round|int) }} a page</span></p>
-        <p>Use the pages on any order. They never expire.</p>
-        <a class="btn btn-blue" href="/packs">Buy the {{ p.name }}</a>
-      </li>
-      {% endfor %}
-    </ul>
-    <p>Paying by school purchase order? Email <a href="mailto:info@novastraining.com">info@novastraining.com</a> and we'll send an invoice.</p>
-    <div class="soon-callout">
-      <h3>No swell paper machine or embosser? Mailed copies are coming soon.</h3>
-      <p>We're getting ready to print tactile graphics for you and mail them, so you won't need any equipment. <a href="/mailed-copies">Tell us you need mailed copies</a> and we'll launch it sooner.</p>
-    </div>
-  </div>
-</section>
-
-<section class="band" aria-labelledby="order-title" id="order">
-  <div class="wrap narrow">
-    <h2 id="order-title">Start your order</h2>
-    <p>Your proof is free. You'll get a link by email so you can come back to it.</p>
-    {% include "_order_form.html" %}
-  </div>
-</section>
-
-<section class="band light" aria-labelledby="faq-title" id="faq">
+<section class="band" aria-labelledby="faq-title" id="faq">
   <div class="wrap narrow">
     <h2 id="faq-title">Questions and answers</h2>
     {% for q, a in faqs %}
-    <div class="faq">
-      <h3>{{ q }}</h3>
+    <details class="faq">
+      <summary>{{ q }}</summary>
       <p>{{ a }}</p>
-    </div>
+    </details>
     {% endfor %}
   </div>
 </section>
@@ -176,7 +176,7 @@
   <div class="wrap">
     <h2 id="close-title">Your next tactile graphic is a photo away</h2>
     <p class="lead">Upload a page now and see your free proof in a few minutes.</p>
-    <p class="cta-row"><a class="btn btn-white" href="/start">Get my free proof</a> <a class="btn btn-outline" href="https://novastraining.com/contact-us/">Ask a question</a></p>
+    <p class="cta-row"><a class="btn btn-white btn-lg" href="/start">Get my free proof</a> <a class="btn btn-outline" href="https://novastraining.com/contact-us/">Ask a question</a></p>
   </div>
 </section>
 {% endblock %}
