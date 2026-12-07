@@ -57,7 +57,11 @@ def _post(client, model, body):
     return r
 
 
-def _json_request(client, model, system, parts, schema, history=None, max_tokens=32768):
+class CutOff(RuntimeError):
+    pass
+
+
+def _json_request(client, model, system, parts, schema, history=None, max_tokens=65536, level=None):
     """One structured call. Tries the documented ways to attach a JSON schema in turn, since the field names
     have changed between API versions. Returns (parsed JSON, model content, usage)."""
     contents = (history or []) + [{"role": "user", "parts": parts}]
@@ -69,10 +73,12 @@ def _json_request(client, model, system, parts, schema, history=None, max_tokens
     last = None
     for gc in variants:
         from app import settings
-        level = settings.get("gemini_thinking") or "high"
+        level = level or settings.get("gemini_thinking") or "high"
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
                 "generationConfig": dict(gc, maxOutputTokens=max_tokens, thinkingConfig={"thinkingLevel": level})}
         r = _post(client, model, body)
+        if r.status_code == 400 and "maxOutputTokens" in r.text and max_tokens > 32768:
+            return _json_request(client, model, system, parts, schema, history, 32768, level)
         if r.status_code == 400:
             last = r.text[:800]
             continue
@@ -83,7 +89,7 @@ def _json_request(client, model, system, parts, schema, history=None, max_tokens
         content = cand.get("content") or {}
         text = "".join(p.get("text", "") for p in content.get("parts", []) if not p.get("thought"))
         if cand.get("finishReason") == "MAX_TOKENS":
-            raise RuntimeError("Gemini's plan was cut off (too long for one page).")
+            raise CutOff("Gemini's plan was cut off (too long for one page).")
         u = msg.get("usageMetadata") or {}
         usage = {"input_tokens": int(u.get("promptTokenCount") or 0) - int(u.get("cachedContentTokenCount") or 0),
                  "output_tokens": int(u.get("candidatesTokenCount") or 0) + int(u.get("thoughtsTokenCount") or 0),
@@ -158,7 +164,17 @@ def read_page(image_path, purpose="", feedback="", previous=None, expert="", his
             return scene
         schema = ai.STRICT_TOOL["input_schema"]
         parts = [{"text": text}, {"inline_data": {"mime_type": "image/png", "data": data}}]
-        raw, content, usage = _json_request(client, model, system, parts, schema)
+        try:
+            raw, content, usage = _json_request(client, model, system, parts, schema)
+        except CutOff:
+            # It thought until the output limit ran out: ask again with less thinking rather than fail the page.
+            guidelines["thinking"] = "medium (high ran out of room)"
+            raw, content, usage = _json_request(client, model, system, parts, schema, level="medium")
+        except RuntimeError as e:
+            if "as JSON" not in str(e):
+                raise
+            guidelines["retried"] = "plan was not JSON"
+            raw, content, usage = _json_request(client, model, system, parts, schema)
         _add(used, dict(usage, calls=1))
         scene = ai.validate_scene(_scale_scene(json.loads(json.dumps(raw)), w / 1000.0, h / 1000.0), w, h)
         problems = ai.plan_problems(scene)

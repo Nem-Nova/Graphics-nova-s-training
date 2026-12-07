@@ -1816,3 +1816,35 @@ def test_gemini_planner_same_plan_format(site, tmp_path, monkeypatch):
     assert abs(x - w / 2) < 2 and abs(y - h / 2) < 2                    # 500/1000 scaled back to pixels
     assert sc["_guidelines"]["model"] == "gemini-4-neon"
     assert abs(sc["_guidelines"]["cost"] - ai.usage_cost("gemini-4-neon", sc["_usage"])) < 1e-6
+
+
+def test_gemini_cut_off_plan_is_asked_again_with_less_thinking(site, tmp_path, monkeypatch):
+    """If Gemini thinks until its output limit runs out, the page is asked again at medium thinking instead of
+    failing; a plan that isn't JSON is asked for once more."""
+    import httpx, json as _j
+    from app import ai, gemini, settings
+    out = str(tmp_path / "p.png"); ai.prepare_image(os.path.join(FIX, "pythag_scan.jpg"), out)
+    settings.set("ai_model", "gemini-4-neon"); settings.set("gemini_key", "AIzaTESTkey0123456789")
+    plan = {"status": "ok", "status_reason": "", "title": "T", "description": "d",
+            "items": [{"type": "text", "segments": [{"text": "Hello"}]}]}
+    seen = []
+
+    def fake_post(client, model, body):
+        gc = body["generationConfig"]
+        if "topics" in _j.dumps(gc):
+            text, why = _j.dumps({"topics": ["text_layout"]}), "STOP"
+        else:
+            seen.append(gc["thinkingConfig"]["thinkingLevel"])
+            text, why = (("", "MAX_TOKENS") if len(seen) == 1 else ("not json", "STOP") if len(seen) == 2
+                         else (_j.dumps(plan), "STOP"))
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": text}]},
+                                                         "finishReason": why}], "usageMetadata": {}})
+    monkeypatch.setattr(gemini, "_post", fake_post)
+    try:
+        with pytest.raises(RuntimeError, match="as JSON"):
+            ai.read_page(out, purpose="cut")      # cut off, then the medium-thinking answer isn't JSON either
+        seen.clear(); seen.append("skip-cutoff")  # next: plain bad JSON, then a good plan
+        sc = ai.read_page(out, purpose="json")
+    finally:
+        settings.set("ai_model", "claude-sonnet-5-5")
+    assert seen[:3] == ["skip-cutoff", "high", "high"] and sc["_guidelines"]["retried"] == "plan was not JSON"
