@@ -11,7 +11,7 @@ API_URL = "https://api.anthropic.com/v1/messages"
 log = logging.getLogger('nova.ai')
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
 MODELS = {"claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-opus-5-5": "Claude Opus 5.5",
-          "claude-fable-5-2": "Claude Fable 5.2"}
+          "claude-fable-5-2": "Claude Fable 5.2", "gemini-4-neon": "Gemini 4 Neon (Google)"}
 
 
 def current_model() -> str:
@@ -202,15 +202,15 @@ def classify_page(data: str, purpose: str, api_key: str, client, headers) -> tup
     return None, used
 
 
-def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
-              api_key: str | None = None, client: httpx.Client | None = None, expert: str = "",
-              history: str = "", rules: list[str] | None = None) -> dict:
-    api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
-    import cv2
-    h, w = cv2.imread(image_path).shape[:2]
-    data = base64.standard_b64encode(open(image_path, "rb").read()).decode()
-    text = (f"Image size: {w} x {h} pixels.\n"
-            f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n")
+def request_text(w, h, purpose="", feedback="", previous=None, expert="", history="", coords="pixels"):
+    """The words sent with the picture: its size, the purpose, the order's history, expert instructions and,
+    for a revision, the previous plan with the requested changes."""
+    if coords == "pixels":
+        text = f"Image size: {w} x {h} pixels.\n"
+    else:
+        text = ("Coordinates: give every x and y on a 0 to 1000 scale across the image (x from the left edge, "
+                "y from the top edge), and radii on the same scale.\n")
+    text += f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n"
     if history:
         text += f"\nEarlier in this order (oldest first):\n{history[:6000]}\n"
     if expert:
@@ -225,7 +225,23 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
         else:
             text += ("\nYour previous plan is below. The customer asked for these changes; revise the plan accordingly "
                      f"and keep everything else:\nCHANGES REQUESTED: {feedback}\nPREVIOUS PLAN: {json.dumps(previous)[:60000]}\n")
-    text += "\nCall submit_tactile_plan with the plan."
+    text += ("\nCall submit_tactile_plan with the plan." if coords == "pixels" else
+             "\nReturn the complete plan as JSON in the given format.")
+    return text
+
+
+def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
+              api_key: str | None = None, client: httpx.Client | None = None, expert: str = "",
+              history: str = "", rules: list[str] | None = None) -> dict:
+    if current_model().startswith("gemini"):
+        from app import gemini
+        return gemini.read_page(image_path, purpose=purpose, feedback=feedback, previous=previous, expert=expert,
+                                history=history, rules=rules)
+    api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
+    import cv2
+    h, w = cv2.imread(image_path).shape[:2]
+    data = base64.standard_b64encode(open(image_path, "rb").read()).decode()
+    text = request_text(w, h, purpose, feedback, previous, expert, history)
     from app import settings
     from app import prompt as P
     own = client is None

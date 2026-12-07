@@ -1771,3 +1771,46 @@ def test_gemini_key_page(site, monkeypatch):
     assert "ending in cdef" in client.get("/admin/gemini", auth=("nem", "testpass")).text
     _admin_post(client, "/admin/gemini", action="remove")
     assert not settings.get("gemini_key")
+
+
+def test_gemini_planner_same_plan_format(site, tmp_path, monkeypatch):
+    """With Gemini chosen, the page gets the same instructions (coordinates on Gemini's 0-1000 scale), the plan is
+    scaled back to pixels, a broken rule is sent back once, and cost is kept at Gemini's price."""
+    import httpx, json as _j
+    from app import ai, gemini, settings
+    img = os.path.join(FIX, "pythag_scan.jpg")
+    out = str(tmp_path / "p.png"); ai.prepare_image(img, out)
+    import cv2
+    h, w = cv2.imread(out).shape[:2]
+    settings.set("ai_model", "gemini-4-neon"); settings.set("gemini_key", "AIzaTESTkey0123456789")
+    fig = {"type": "figure", "segments": [{"text": "Skin"}], "graph_type": "biology", "view": "perspective",
+           "shapes": [{"kind": "polygon", "points": [[100, 100], [900, 100], [900, 900], [100, 900]]}] * 3,
+           "labels": [{"segments": [{"text": "hair"}], "anchor": [500, 500]}]}
+    bad = {"status": "ok", "status_reason": "", "title": "T", "description": "d", "items": [fig]}
+    good = _j.loads(_j.dumps(bad)); good["items"][0]["view"] = "cross_section"
+    seen = []
+
+    def fake_post(client, model, body):
+        seen.append(body)
+        if "topics" in _j.dumps(body["generationConfig"]):
+            out_ = {"topics": ["biology"]}
+        else:
+            out_ = good if len(body["contents"]) > 1 else bad
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": _j.dumps(out_)}]},
+                                                         "finishReason": "STOP"}],
+                                         "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100,
+                                                           "thoughtsTokenCount": 400}})
+    monkeypatch.setattr(gemini, "_post", fake_post)
+    try:
+        sc = ai.read_page(out, purpose="skin")
+    finally:
+        settings.set("ai_model", "claude-sonnet-5-5")
+    plan_calls = [b for b in seen if "topics" not in _j.dumps(b["generationConfig"])]
+    assert len(plan_calls) == 2                                          # first plan, then the check-back
+    sysi = plan_calls[0]["systemInstruction"]["parts"][0]["text"]
+    assert "0 to 1000 scale" in sysi and "submit_tactile_plan" not in sysi
+    assert sc["items"][0]["view"] == "cross_section"
+    x, y = sc["items"][0]["labels"][0]["anchor"]
+    assert abs(x - w / 2) < 2 and abs(y - h / 2) < 2                    # 500/1000 scaled back to pixels
+    assert sc["_guidelines"]["model"] == "gemini-4-neon"
+    assert abs(sc["_guidelines"]["cost"] - ai.usage_cost("gemini-4-neon", sc["_usage"])) < 1e-6

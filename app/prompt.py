@@ -281,10 +281,18 @@ def modules_for(topics, revision=False):
     return mods
 
 
-def build_system(topics=None, revision=False, rules=None):
-    """The full instructions for one page: core, the topic sections it needs, house rules, closing line."""
+def build_system(topics=None, revision=False, rules=None, flavor="claude"):
+    """The full instructions for one page: core, the topic sections it needs, house rules, closing line.
+    flavor "gemini": coordinates on Gemini's native 0-1000 scale and the plan returned as JSON (same content)."""
     mods = modules_for(topics, revision)
-    parts = [CORE]
+    core = CORE
+    if flavor == "gemini":
+        core = core.replace("6. Call submit_tactile_plan once with the complete plan.",
+                            "6. Return the complete plan as JSON in the given format.")
+        core = core.replace("- Coordinates are pixels in the image exactly as you receive it, origin top-left.",
+                            "- Coordinates are on a 0 to 1000 scale across the image: x from the left edge, y from "
+                            "the top edge (origin top-left); radii on the same scale.")
+    parts = [core]
     if mods:
         parts.append("<topic_guidelines>\nGuidelines for the kinds of content on this page.\n\n" +
                      "\n\n".join(f'<section name="{m}">\n{MODULES[m]}\n</section>' for m in mods) +
