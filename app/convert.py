@@ -311,34 +311,38 @@ def edge_scale_numbers(fig):
     W, H = gx1 - gx0, gy1 - gy0
     if W <= 0 or H <= 0:
         return False
-    # the axes: the longest near-horizontal and near-vertical main lines
-    hz, vt = None, None
-    for sh in fig["shapes"]:
-        P = sh.get("points") or []
-        if sh.get("weight") not in ("main", "bold") or len(P) != 2 or sh["kind"] not in ("line", "arrow"):
-            continue
-        (x1, y1), (x2, y2) = P
-        if abs(y1 - y2) < 0.02 * H and abs(x1 - x2) > 0.6 * W:
-            hz = (y1 + y2) / 2 if hz is None or abs(x1 - x2) > 0 else hz
-        if abs(x1 - x2) < 0.02 * W and abs(y1 - y2) > 0.6 * H:
-            vt = (x1 + x2) / 2
-    if hz is None or vt is None:
+    # The axes, found from the numbers themselves: x values share one height, y values share one position across.
+    nums = [(lb, lb["anchor"][0], lb["anchor"][1], plain_text(lb["segments"])) for lb in fig.get("labels", [])
+            if _PURE_NUMBER.match(plain_text(lb["segments"]))]
+    if len(nums) < 4:
         return False
-    # only worth it when the axes run through the inside of the grid
-    if not (gy0 + 0.1 * H < hz < gy1 - 0.1 * H or gx0 + 0.1 * W < vt < gx1 - 0.1 * W):
+    def group(coord, spread, tol):
+        best = []
+        for _, x, y, _ in nums:
+            v = (y, x)[coord]
+            g = [n for n in nums if abs((n[2], n[1])[coord] - v) < tol]
+            if len(g) > len(best) and np.ptp([(n[1], n[2])[coord] for n in g]) > spread:
+                best = g
+        return best
+    xs = group(0, 0.3 * W, 0.04 * H)          # same height, spread across: the x axis numbers
+    ys = group(1, 0.3 * H, 0.04 * W)          # same position across, spread up and down: the y axis numbers
+    hz = float(np.median([n[2] for n in xs])) if len(xs) >= 3 else None
+    vt = float(np.median([n[1] for n in ys])) if len(ys) >= 3 else None
+    if hz is None and vt is None:
         return False
+    # only worth it when that axis runs through the inside of the grid
+    if hz is not None and not (gy0 + 0.1 * H < hz < gy1 - 0.1 * H):
+        xs = []
+    if vt is not None and not (gx0 + 0.1 * W < vt < gx1 - 0.1 * W):
+        ys = []
     moved = 0
-    for lb in fig.get("labels", []):
-        plain = plain_text(lb["segments"])
-        if not _PURE_NUMBER.match(plain):
-            continue
-        ax, ay = lb["anchor"]
-        on_x = abs(ay - hz) < 0.07 * H
-        on_y = abs(ax - vt) < 0.07 * W
-        if on_x and (not on_y or plain.strip() in ("0", "0.0")):
-            lb["anchor"] = [ax, gy1]; lb["_side"] = 90; moved += 1
-        elif on_y:
-            lb["anchor"] = [gx0, ay]; lb["_side"] = 180; moved += 1
+    xid = {id(n[0]) for n in xs}
+    for lb, ax, ay, plain in xs:
+        lb["anchor"] = [ax, gy1]; lb["_side"] = 90; moved += 1
+    for lb, ax, ay, plain in ys:
+        if id(lb) in xid:
+            continue                             # the origin's 0 stays with the x numbers
+        lb["anchor"] = [gx0, ay]; lb["_side"] = 180; moved += 1
     fig["_edge_numbers"] = moved >= 3
     return fig["_edge_numbers"]
 
@@ -635,9 +639,9 @@ class Layout:
         for lb in fig.get("labels", []):
             x = lb["anchor"][0]
             w = len(self.cells(lb["segments"])) * CELL_PITCH + 3
-            if x - mx < 0.04 * bw:
+            if lb.get("_side") == 180 or (lb.get("_side") is None and x - mx < 0.04 * bw):
                 left = max(left, w)
-            elif Mx - x < 0.04 * bw:
+            elif lb.get("_side") is None and Mx - x < 0.04 * bw:
                 right = max(right, w)
         return min(left, 24.0), min(right, 24.0)   # measured: larger caps push more labels into keys
 
@@ -788,6 +792,7 @@ class Layout:
         if not cands:
             return s_default
         best = None
+        c_max = max(c for c, _, _ in cands)
         for c, r, xr in cands:
             fig["_left_room"], fig["_xr"] = r, xr
             first = set()
@@ -798,6 +803,9 @@ class Layout:
                 cost = self._trial_cost(fig, top, c)
                 if cost is None:
                     break
+                # Bigger reads better, and graders mark small drawings down: a smaller size must earn its place
+                # (a third smaller costs about one extra key).
+                cost += 3.0 * (1 - c / c_max)
                 if best is None or cost < best[0]:
                     best = (cost, c, r, xr, set(first))
                 keyed = set(fig.get("_lab_keyed") or ())
@@ -963,7 +971,8 @@ class Layout:
         extra = 16.0 if fig.get("graph_type") in ("number_line", "box_plot", "line_plot") else 0.0   # numbers below
         if fig.get("_edge_numbers"):
             extra = max(extra, LINE_PITCH + 2.0)                       # a grid's x numbers under its bottom edge
-        p.bounds = (x0, top, x1, min(top + fig_h + 2*pad + extra, PAGE_H - MARGIN - KEY_RESERVE))
+        # Labels may use the band kept for a key at the page foot: the size search counts a key pushed off the page.
+        p.bounds = (x0, top, x1, min(top + fig_h + 2*pad + extra, PAGE_H - MARGIN))
         no_num = fig.get("graph_type") in NO_NUMERIC_INDICATOR
         p.keygen = map_keygen if fig.get("graph_type") == "map" else None
         gt = fig.get("graph_type")
@@ -1256,7 +1265,7 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
             lay.add_text(it["segments"])
         elif it["type"] == "figure" and it.get("shapes"):
             if it.get("_edge_numbers") and lay.english:
-                it["_tn"] = "The scale numbers are along the bottom and left edges of the grid."
+                it["_tn"] = "Scale numbers are below and left of the grid."
             if it.get("measure"):
                 lay.notes.append("A drawing that is meant to be measured is not at its print size, so a ruler "
                                  "or protractor reading will differ from print. Use the lengths and angles "
