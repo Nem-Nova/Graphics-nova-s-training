@@ -69,7 +69,7 @@ def _json_request(client, model, system, parts, schema, history=None, max_tokens
     last = None
     for gc in variants:
         from app import settings
-        level = settings.get("gemini_thinking") or "medium"     # Gemini's default, high, spends ~20k tokens a page
+        level = settings.get("gemini_thinking") or "high"
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
                 "generationConfig": dict(gc, maxOutputTokens=max_tokens, thinkingConfig={"thinkingLevel": level})}
         r = _post(client, model, body)
