@@ -43,6 +43,7 @@ VISITOR_SALT = os.environ.get("VISITOR_SALT", "") or os.environ.get("ADMIN_PASSW
 
 
 # Claude prices per million tokens, for the admin cost figures (Sonnet 5.5, Dec 2026).
+MODEL_PRICES = {"claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0), "claude-fable-5-2": (8.0, 40.0)}
 AI_PRICE_IN = float(os.environ.get("AI_PRICE_IN", "2.0"))
 AI_PRICE_OUT = float(os.environ.get("AI_PRICE_OUT", "10.0"))
 # Prompt caching, as multiples of the input price (Anthropic: writes 1.25x for the 5-minute cache, reads 0.05x

@@ -2,7 +2,7 @@
 import json, os
 from app import config
 
-DEFAULTS = {"prompt_cache": True, "alert_test_orders": False}
+DEFAULTS = {"prompt_cache": True, "alert_test_orders": False, "ai_model": "claude-opus-5-5"}
 
 
 def _path():

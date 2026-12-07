@@ -129,9 +129,12 @@ def process(oid: str):
         u = scene.pop("_usage", None) or {}
         if u:
             cw, cr = int(u.get("cache_creation_input_tokens", 0)), int(u.get("cache_read_input_tokens", 0))
+            from app import ai as _ai
+            usd = _ai.usage_cost((scene.get("_guidelines") or {}).get("model") or _ai.current_model(), u)
             db.run("UPDATE orders SET ai_in=COALESCE(ai_in,0)+?, ai_out=COALESCE(ai_out,0)+?, "
-                   "ai_cw=COALESCE(ai_cw,0)+?, ai_cr=COALESCE(ai_cr,0)+? WHERE id=?",
-                   int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)), cw, cr, oid)
+                   "ai_cw=COALESCE(ai_cw,0)+?, ai_cr=COALESCE(ai_cr,0)+?, ai_usd=COALESCE(ai_usd,?)+? WHERE id=?",
+                   int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)), cw, cr,
+                   _old_estimate(oid), usd, oid)
             from app import settings
             db.run("INSERT INTO ai_calls(created, oid, calls, input, output, cache_write, cache_read, cached) "
                    "VALUES(?,?,?,?,?,?,?,?)", time.time(), oid, int(u.get("calls", 1)), int(u.get("input_tokens", 0)),
@@ -256,6 +259,13 @@ def process(oid: str):
 
 GROWTH_LIMIT = 0.5      # a customer's change request may add at most half again the page's original content
 GROWTH_MIN = 150        # ...but small pages may always gain a title, a few labels or key entries
+
+
+def _old_estimate(oid):
+    """Dollars already spent on an order before costs were kept per model (tokens at the configured price)."""
+    from app.admin_routes import tokens_cost
+    o = db.one("SELECT ai_in, ai_out, ai_cw, ai_cr FROM orders WHERE id=?", oid) or {}
+    return tokens_cost(o.get("ai_in") or 0, o.get("ai_out") or 0, o.get("ai_cw") or 0, o.get("ai_cr") or 0)
 
 
 def content_size(scene) -> int:

@@ -10,6 +10,20 @@ import httpx
 API_URL = "https://api.anthropic.com/v1/messages"
 log = logging.getLogger('nova.ai')
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
+MODELS = {"claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-opus-5-5": "Claude Opus 5.5",
+          "claude-fable-5-2": "Claude Fable 5.2"}
+
+
+def current_model() -> str:
+    """The model chosen on the admin page, else the server's CLAUDE_MODEL."""
+    try:
+        from app import settings
+        m = settings.get("ai_model")
+        if m in MODELS:
+            return m
+    except Exception:
+        pass
+    return MODEL
 MAX_SIDE = 2576          # Claude 4.7 and later: high-resolution image tier
 MAX_VISUAL_TOKENS = 4784  # one token per 28x28 patch; the API shrinks anything bigger, moving coordinates
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}   # long edge we send; coordinates are in this image's pixels
@@ -138,6 +152,14 @@ def prepare_image(path_in: str, path_out: str) -> tuple[int, int]:
     return img.shape[1], img.shape[0]
 
 
+def usage_cost(model, u) -> float:
+    """Dollars for one plan's tokens at the model's list price (cache writes 1.25x, reads 0.1x input)."""
+    from app import config
+    pin, pout = config.MODEL_PRICES.get(model, (config.AI_PRICE_IN, config.AI_PRICE_OUT))
+    return (u.get("input_tokens", 0) * pin + u.get("output_tokens", 0) * pout
+            + u.get("cache_creation_input_tokens", 0) * pin * 1.25 + u.get("cache_read_input_tokens", 0) * pin * 0.1) / 1e6
+
+
 def classify_page(data: str, purpose: str, api_key: str, client, headers) -> tuple[list | None, dict]:
     """First look: which kinds of content the page holds, so only the guidelines it needs are sent with it.
     Returns (topics, usage); topics is None if the look failed, which sends every guideline."""
@@ -145,12 +167,12 @@ def classify_page(data: str, purpose: str, api_key: str, client, headers) -> tup
     import hashlib
     used = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 0, "calls": 0}
-    key = "cls-" + hashlib.sha256(json.dumps([MODEL, PLAN_VERSION, P.CLASSIFY_SYSTEM, P.TOPIC_HELP, purpose,
+    key = "cls-" + hashlib.sha256(json.dumps([current_model(), PLAN_VERSION, P.CLASSIFY_SYSTEM, P.TOPIC_HELP, purpose,
                                               hashlib.sha256(data.encode()).hexdigest()]).encode()).hexdigest()
     cached = _plan_cache_get(key)
     if isinstance(cached, list):
         return cached, used
-    body = {"model": MODEL, "max_tokens": 2000, "system": P.CLASSIFY_SYSTEM, "tools": [P.CLASSIFY_TOOL],
+    body = {"model": current_model(), "max_tokens": 2000, "system": P.CLASSIFY_SYSTEM, "tools": [P.CLASSIFY_TOOL],
             "tool_choice": {"type": "tool", "name": "describe_page"}, "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
@@ -221,7 +243,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
     # Same request, same plan: an identical picture with identical settings, instructions and house rules reuses
     # the plan made before (repeatable results, and a bad plan can be studied exactly as it was made).
     import hashlib
-    key = hashlib.sha256(json.dumps([MODEL, PLAN_VERSION, full, text, hashlib.sha256(data.encode()).hexdigest()])
+    key = hashlib.sha256(json.dumps([current_model(), PLAN_VERSION, full, text, hashlib.sha256(data.encode()).hexdigest()])
                          .encode()).hexdigest()
     cached = _plan_cache_get(key)
     if cached is not None:
@@ -234,7 +256,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
             client.close()
         return scene
     body = {
-        "model": MODEL, "max_tokens": 32000, "system": system,
+        "model": current_model(), "max_tokens": 32000, "system": system,
         "tools": [STRICT_TOOL], "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
@@ -296,7 +318,8 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
                         break
                     scene["_usage"] = used
                     scene["_raw"] = {"stop_reason": msg.get("stop_reason"), "input": block["input"]}
-                    scene["_guidelines"] = guidelines
+                    scene["_guidelines"] = dict(guidelines, model=current_model(), usage=dict(used),
+                                                cost=round(usage_cost(current_model(), used), 4))
                     if not plan_problems(scene):
                         _plan_cache_put(key, block["input"])
                     return scene

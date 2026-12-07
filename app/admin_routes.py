@@ -93,6 +93,8 @@ def back(url: str, msg: str = "", err: str = ""):
 
 
 def ai_cost(o) -> float:
+    if o.get("ai_usd") is not None:                 # kept per call at the model's own price
+        return float(o["ai_usd"])
     return tokens_cost(o.get("ai_in") or 0, o.get("ai_out") or 0, o.get("ai_cw") or 0, o.get("ai_cr") or 0)
 
 
@@ -115,6 +117,16 @@ def cache_report(since):
     return {"pages": r["n"], "hits": r["hits"], "hit_share": (r["hits"] / r["n"]) if r["n"] else 0,
             "saved": without - with_cache, "with_cache": with_cache, "without": without,
             "avg_pages": pages or 0, "on": settings.get("prompt_cache")}
+
+
+@router.post("/settings/model")
+def set_model(model: str = Form("")):
+    from app import ai
+    if model not in ai.MODELS:
+        return back("/admin#model", err="Unknown model.")
+    settings.set("ai_model", model)
+    admin_log("settings", "", "AI model set to " + ai.MODELS[model])
+    return back("/admin#model", "New pages will be made with " + ai.MODELS[model] + ".")
 
 
 @router.post("/settings/prompt-cache")
@@ -179,9 +191,12 @@ def overview(request: Request, msg: str = "", err: str = ""):
                "COALESCE(SUM(CASE WHEN created > ? THEN ai_out END),0) AS o30, "
                "COALESCE(SUM(CASE WHEN created > ? THEN ai_cw END),0) AS cw30, "
                "COALESCE(SUM(CASE WHEN created > ? THEN ai_cr END),0) AS cr30 FROM orders", since, since, since, since)
-    total = tokens_cost(t["i"], t["o"], t["cw"], t["cr"])
-    ai = {"total": total, "last30": tokens_cost(t["i30"], t["o30"], t["cw30"], t["cr30"]),
+    rows = db.all_("SELECT created, ai_in, ai_out, ai_cw, ai_cr, ai_usd FROM orders WHERE COALESCE(ai_in,0) > 0")
+    total = sum(ai_cost(dict(r)) for r in rows)
+    ai = {"total": total, "last30": sum(ai_cost(dict(r)) for r in rows if r["created"] > since),
           "per_page": total / t["p"] if t["p"] else 0, "cache": cache_report(since)}
+    from app import ai as _ai
+    ai["model"], ai["models"] = _ai.current_model(), _ai.MODELS
     mail = {"chosen": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected'")["n"],
             "chosen30": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_selected' AND created>?", since)["n"],
             "people": db.one("SELECT COUNT(DISTINCT visitor) AS n FROM interest WHERE kind='mail_selected' "

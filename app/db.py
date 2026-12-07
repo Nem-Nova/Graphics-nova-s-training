@@ -67,7 +67,7 @@ def conn():
             c.execute("ALTER TABLE orders ADD COLUMN skipped TEXT")
         for col, typ in (("admin_instruction", "TEXT"), ("admin_mode", "TEXT"), ("admin_notify", "INTEGER DEFAULT 0"),
                          ("status_before", "TEXT"), ("no_reminders", "INTEGER DEFAULT 0"), ("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
-                         ("discount_cents", "INTEGER DEFAULT 0")):
+                         ("discount_cents", "INTEGER DEFAULT 0"), ("ai_usd", "REAL")):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
         pcols = [r[1] for r in c.execute("PRAGMA table_info(payments)")]

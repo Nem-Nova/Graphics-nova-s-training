@@ -1741,3 +1741,18 @@ def test_text_and_math_pieces_get_spaces_between_them():
     assert len(zeros) >= 4                                     # where_m_is_the_mass
     assert not needs_space({"text": "5"}, {"text": "%"}) and not needs_space({"text": "("}, {"text": "x"})
     assert not needs_space({"text": "a "}, {"text": "b"}) and needs_space({"text": "a"}, {"text": "b"})
+
+
+def test_model_choice_and_cost_per_model(site):
+    """The admin page picks the model; costs are counted at that model's own price."""
+    from app import ai, settings
+    client, jobs, calls, db = site
+    assert "Model that makes new pages" in client.get("/admin", auth=("nem", "testpass")).text
+    r = _admin_post(client, "/admin/settings/model", model="claude-sonnet-5-5")
+    assert "err=" not in r.headers["location"] and ai.current_model() == "claude-sonnet-5-5"
+    assert "err=" in _admin_post(client, "/admin/settings/model", model="gpt-9").headers["location"]
+    u = {"input_tokens": 1_000_000, "output_tokens": 100_000}
+    assert abs(ai.usage_cost("claude-sonnet-5-5", u) - 3.0) < 1e-9
+    assert abs(ai.usage_cost("claude-opus-5-5", u) - 6.0) < 1e-9
+    _admin_post(client, "/admin/settings/model", model="claude-opus-5-5")
+    assert ai.current_model() == "claude-opus-5-5"
