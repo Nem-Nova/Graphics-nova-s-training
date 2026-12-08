@@ -342,8 +342,6 @@ class Page:
                     (leader and self._try_leader(two, ax, ay, LEAD_PREFERRED + LEAD_OTHER))):
             self.wrapped = getattr(self, "wrapped", 0) + 1
             return True
-        if leader and self._try_leader(cells, ax, ay, LEAD_FAR):
-            return True
         if leader and self.cross_ok and self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER, allow_cross=True):
             # BANA's own examples run lead lines across petals and textures to keep a whole-word label
             # (Example 3-1); that is better than a 2-letter key. Lead lines still never cross each other.
@@ -356,14 +354,9 @@ class Page:
         if not self._is_block(cells) and len(cells) <= 3:
             # A label as short as a key symbol ("G", "x", "12"): keying it gains nothing and costs a trip to
             # the key, so it goes wherever a key symbol would go, written as itself.
+            # Only clean spots: a short label on a lead line across other lines reads as one more line.
             if (self._try_near(cells, ax, ay, NEAR_GAPS + (8.0, 10.0)) or
                     self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER)):
-                return True
-            if self._try_leader(cells, ax, ay, LEAD_PREFERRED + LEAD_OTHER + (75, 90), allow_cross=True):
-                self.crossed = getattr(self, "crossed", 0) + 1
-                return True
-            if self._try_over_lines(cells, ax, ay):
-                self.over_lines = getattr(self, "over_lines", 0) + 1
                 return True
         sym, kcells = self.key_symbol(name, cells)
         entry = (sym, cells)

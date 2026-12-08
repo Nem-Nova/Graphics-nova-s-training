@@ -1273,7 +1273,7 @@ class Layout:
             formats.fix_viewplus_pdf(base + "-viewplus.pdf")
 
 
-DETAIL_VIEWS = True
+DETAIL_VIEWS = False   # close-up views: graded worse in the Dec 7 blind test; off until reworked
 
 
 def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
