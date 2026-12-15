@@ -1861,3 +1861,26 @@ def test_embosser_version_is_letter_size_like_swell(tmp_path):
     size = lambda p: [l for l in subprocess.run(["pdfinfo", p], capture_output=True, text=True).stdout.splitlines()
                       if l.startswith("Page size")][0]
     assert "612 x 792" in size(out) and "612 x 792" in size(out[:-4] + "-viewplus.pdf")
+
+
+def test_paper_choice_lays_every_download_out_on_that_paper(tmp_path):
+    """The customer picks the paper; swell, embosser and lines files are all laid out on it."""
+    import subprocess
+    from app.convert import build_pdf
+    scene = {"title": "Test", "items": [{"type": "text", "segments": [{"text": "A short page of text."}]}]}
+    size = lambda p: [l for l in subprocess.run(["pdfinfo", p], capture_output=True, text=True).stdout.splitlines()
+                      if l.startswith("Page size")][0]
+    out = str(tmp_path / "b.pdf")
+    r = build_pdf(scene, out, paper="braille")
+    assert r["pages"] == 1 and r["brf"]
+    for f in (out, out[:-4] + "-viewplus.pdf", out[:-4] + "-lines.pdf"):
+        assert "828 x 792" in size(f)
+    out = str(tmp_path / "l.pdf")
+    build_pdf(scene, out)
+    assert "612 x 792" in size(out)
+
+
+def test_order_form_asks_for_paper(site):
+    c, *_ = site
+    r = c.get("/start")
+    assert 'name="paper"' in r.text and "11.5 by 11" in r.text

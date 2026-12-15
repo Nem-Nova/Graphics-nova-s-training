@@ -1344,7 +1344,13 @@ def _scene_json(scene):
                        sorted(o, key=str) if isinstance(o, (set, frozenset)) else float(o))
 
 
-def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
+def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb", paper="letter"):
+    from app import config as _cfg
+    want = _cfg.PAPERS.get(paper, _cfg.PAPERS["letter"])[1]
+    if not os.environ.get("TACTILE_PAGE_MM") and (abs(want[0] - PAGE_W) > 0.5 or abs(want[1] - PAGE_H) > 0.5):
+        # Every download is laid out on the customer's paper. The page size is fixed when the drawing engine
+        # loads, so another size is laid out in a second process.
+        return _build_on_paper(scene, pdf_path, code, math_code, want)
     scene_in = None if os.environ.get("TACTILE_PAGE_MM") or not EMBOSSER_PAGE_MM else _scene_json(scene)
     lay = Layout(scene.get("title", ""), code, math_code)
     norm = lambda s: " ".join(str(s).lower().split()).strip(" .:")
@@ -1434,6 +1440,24 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
 # size (3-4 inches spare on the right, 2 at the bottom), while letter pages print at full size. Set
 # EMBOSSER_PAGE_MM (e.g. "279.4x279.4") to lay the embosser version out on another page size.
 EMBOSSER_PAGE_MM = os.environ.get("EMBOSSER_PAGE_MM", "")
+
+
+def _build_on_paper(scene, pdf_path, code, math_code, page_mm):
+    import json as _json, tempfile, sys
+    with tempfile.TemporaryDirectory() as t:
+        sp, rp = os.path.join(t, "scene.json"), os.path.join(t, "result.json")
+        with open(sp, "w") as f:
+            f.write(_scene_json(scene))
+        prog = ("import json, sys; from app.convert import build_pdf; "
+                "r = build_pdf(json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3], sys.argv[4]); "
+                "json.dump(r, open(sys.argv[5], 'w'))")
+        env = dict(os.environ, TACTILE_PAGE_MM=f"{page_mm[0]}x{page_mm[1]}", EMBOSSER_PAGE_MM="")
+        r = subprocess.run([sys.executable, "-c", prog, sp, pdf_path, code, math_code, rp], env=env,
+                           cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           capture_output=True, text=True, timeout=900)
+        if r.returncode != 0:
+            raise RuntimeError("layout on the chosen paper failed:\n" + r.stderr[-3000:])
+        return _json.load(open(rp))
 
 
 def _embosser_layout(scene_json, pdf_path, code, math_code):

@@ -176,7 +176,7 @@ def process(oid: str):
         try:
             refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
             pdf = os.path.join(d, f"out-{i}.pdf")
-            res = build_pdf(refined, pdf, o["code"], o["math_code"])
+            res = build_pdf(refined, pdf, o["code"], o["math_code"], paper=o.get("paper") or "letter")
         except Exception:
             workable -= 1
             page_errors.append(f"page {i} layout: {traceback.format_exc()[-600:]}")

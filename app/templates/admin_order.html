@@ -9,6 +9,7 @@
   <li>Placed {{ o.created|datefmt }}; last change {{ o.updated|datefmt }}</li>
   <li>Pages: {{ o.workable_pages }} of {{ o.source_pages }} converted into {{ o.tactile_pages }} tactile page{{ '' if o.tactile_pages == 1 else 's' }}</li>
   <li>Braille: {{ o.code }} for words, {{ o.math_code }} for math</li>
+  <li>Paper: {{ o.paper or 'letter' }}</li>
   <li>Purpose given: {{ o.purpose or 'none' }}</li>
   <li>Price {{ dollars(o.price_cents or 0) }}{% if o.discount_code %}, discount code {{ o.discount_code }} ({{ dollars(off) }} off){% endif %}; total {{ dollars(final) }}</li>
   <li>Paid by: {{ o.paid_via or 'not paid' }}{% if o.pack_code %} (pack <a href="/admin/pack/{{ o.pack_code }}">{{ o.pack_code }}</a>){% endif %}{% if o.paid_at %} on {{ o.paid_at|datefmt }}{% endif %}{% if paid_money %}; PayPal received {{ dollars(paid_money) }}{% endif %}{% if o.refunded_cents %}; refunded {{ dollars(o.refunded_cents) }}{% endif %}</li>

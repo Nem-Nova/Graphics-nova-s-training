@@ -52,6 +52,16 @@
     {% endfor %}
   </fieldset>
 
+  <fieldset class="field{{ ' has-error' if 'paper' in err }}" id="paper" aria-describedby="paper-hint">
+    <legend>Paper you'll print on</legend>
+    <p class="hint" id="paper-hint">Every download is laid out to fill this paper. Embossers usually use 11.5 by 11 inch braille paper; swell paper is usually letter size.</p>
+    {% if 'paper' in err %}<p class="error" id="paper-error">{{ err['paper'] }}</p>{% endif %}
+    {% for k, v in config.PAPERS.items() %}
+    <div class="choice"><input type="radio" id="paper-{{ k }}" name="paper" value="{{ k }}"{{ ' checked' if (form.paper or 'letter') == k }}>
+      <label for="paper-{{ k }}">{{ v[0] }}</label></div>
+    {% endfor %}
+  </fieldset>
+
   <h3 class="form-step"><span class="num" aria-hidden="true">3</span> Where to send your proof</h3>
   <div class="field{{ ' has-error' if 'email' in err }}">
     <label for="email">Email address</label>

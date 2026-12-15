@@ -625,13 +625,14 @@ def normalise_picture(data: bytes):
 @app.post("/order")
 async def create_order(request: Request, files: list[UploadFile] = File(default=[]),
                        email: str = Form(""), name: str = Form(""), purpose: str = Form(""),
-                       code: str = Form("ueb2"), math_code: str = Form("ueb"), rights: str = Form(""),
+                       code: str = Form("ueb2"), math_code: str = Form("ueb"), paper: str = Form("letter"), rights: str = Form(""),
                        delivery: str = Form("digital"), test_key: str = Form(""), draft: str = Form("")):
     testing = test_key_ok(test_key)
     if not testing and security.record("order", client_ip(request), security.ORDERS_WINDOW) > security.ORDERS_MAX:
         return start_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
                           "last few minutes. Please wait 10 minutes and try again.")], form={})
-    form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery}
+    form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery,
+            "paper": paper}
     if delivery == "mail":
         log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit",
                      visitor=visitor_id(request))
@@ -644,6 +645,8 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         errors.append(("code", "Choose a braille code."))
     if math_code not in MATH_NAMES:
         errors.append(("math_code", "Choose a code for math."))
+    if paper not in config.PAPERS:
+        errors.append(("paper", "Choose the paper you'll print on."))
     if not rights:
         errors.append(("rights", "Confirm you have the right to make an accessible copy of this material."))
     # The pages are saved first, into a holding folder, so a mistake elsewhere on the form doesn't mean
@@ -694,7 +697,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
     db.run("""INSERT INTO orders(id, token, email, name, created, updated, status, code, math_code, purpose, source_pages)
               VALUES(?,?,?,?,?,?,?,?,?,?,?)""", oid, token, email.strip(), name.strip()[:100], now, now,
            "queued", code, math_code, purpose.strip()[:1500], n)
-    db.run("UPDATE orders SET ip=?, test=? WHERE id=?", ip[:64], 1 if testing else 0, oid)
+    db.run("UPDATE orders SET ip=?, test=?, paper=? WHERE id=?", ip[:64], 1 if testing else 0, paper, oid)
     notify.send("new", f"New order {oid}: {n} page{'s' if n != 1 else ''}"
                 + (f" from {name.strip()[:60]}" if name.strip() else ""), url=notify.order_url(oid), test_order=testing)
     db.add_message(oid, "customer", f"Placed the order ({n} page{'s' if n != 1 else ''}). What the reader needs: "

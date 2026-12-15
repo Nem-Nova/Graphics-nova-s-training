@@ -51,3 +51,11 @@ AI_PRICE_OUT = float(os.environ.get("AI_PRICE_OUT", "10.0"))
 # for Sonnet 5.5).
 AI_CACHE_WRITE_MULT = float(os.environ.get("AI_CACHE_WRITE_MULT", "1.25"))
 AI_CACHE_READ_MULT = float(os.environ.get("AI_CACHE_READ_MULT", "0.05"))
+
+
+# Paper sizes a customer can choose. Every download for the order is laid out on that page.
+PAPERS = {
+    "letter": ("Letter, 8.5 by 11 inches: swell paper and most printers", (215.9, 279.4)),
+    "braille": ("Braille paper, 11.5 by 11 inches: tractor-feed embosser paper", (292.1, 279.4)),
+    "a4": ("A4, 210 by 297 millimetres", (210.0, 297.0)),
+}

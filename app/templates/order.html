@@ -35,7 +35,7 @@
 
 {% elif o.status == 'proof' %}
 <h2>Your proof</h2>
-<p>{{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} converted into {{ o.tactile_pages }} tactile page{{ 's' if o.tactile_pages != 1 }}, in {{ TEXT_NAMES[o.code] }} for words and {{ MATH_NAMES[o.math_code] }} for math.</p>
+<p>{{ o.workable_pages }} page{{ 's' if o.workable_pages != 1 }} converted into {{ o.tactile_pages }} tactile page{{ 's' if o.tactile_pages != 1 }}, in {{ TEXT_NAMES[o.code] }} for words and {{ MATH_NAMES[o.math_code] }} for math, on {{ config.PAPERS.get(o.paper or 'letter', config.PAPERS['letter'])[0].split(':')[0] }}.</p>
 <h3>What the tactile version shows</h3>
 {% for para in (o.description or '').split('\n\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
 {% if notes %}<h3>Please note</h3><ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
