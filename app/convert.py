@@ -1376,6 +1376,20 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb", paper="letter"):
             it = {**it, "number": ""}
         out.append(it)
     items = out
+    # A caption printed under its figure ("FIGURE 5.26 The principle of proximity suggests...") is read before
+    # the figure instead: a reader then knows what to look for, and the caption can't be left on the next page
+    # (a reader met two groups of dots with the explanation a page later). BANA allows captions before graphics.
+    k = 0
+    while k + 1 < len(items):
+        fig_it, cap = items[k], items[k + 1]
+        if fig_it["type"] == "figure" and fig_it.get("shapes") and cap["type"] == "text":
+            t = "".join(sg.get("text", "") for sg in cap["segments"]).strip()
+            num = str(fig_it.get("number") or "").strip()
+            if (num and t.lower().startswith(num.lower())) or \
+                    _re.match(r"^(figure|fig\.|table|graph|map|diagram|chart)\s*[\w.\-]{1,8}\b", t, _re.I):
+                items[k], items[k + 1] = cap, fig_it
+                k += 1
+        k += 1
     figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
     if len(figs) == 1:
         figs[0]["_solo"] = True
