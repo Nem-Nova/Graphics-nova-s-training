@@ -56,8 +56,8 @@ AI_CACHE_READ_MULT = float(os.environ.get("AI_CACHE_READ_MULT", "0.05"))
 # Paper sizes a customer can choose. Every download for the order is laid out on that page.
 PAPERS = {
     "letter": ("Letter, 8.5 by 11 inches: swell paper and most printers", (215.9, 279.4)),
-    # laid out 11 x 11: a page wider than it is tall is turned sideways by browsers and Word even with the
-    # embosser set to 11.5 x 11 (PixBlaster test, Dec 2026; ViewPlus FAQ 57 gives the same 11 x 11 fix)
-    "braille": ("Braille paper, 11.5 by 11 inches: tractor-feed embosser paper", (279.4, 279.4)),
+    # Laid out as an 11 wide x 11.5 tall page: on a PixBlaster set to 11.5 x 11, that page fits the sheet exactly
+    # and upright, while pages wider than tall, or square, come out turned a quarter turn (tests Dec 15 2026).
+    "braille": ("Braille paper, 11.5 by 11 inches: tractor-feed embosser paper", (279.4, 292.1)),
     "a4": ("A4, 210 by 297 millimetres", (210.0, 297.0)),
 }

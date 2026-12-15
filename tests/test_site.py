@@ -1874,7 +1874,7 @@ def test_paper_choice_lays_every_download_out_on_that_paper(tmp_path):
     r = build_pdf(scene, out, paper="braille")
     assert r["pages"] == 1 and r["brf"]
     for f in (out, out[:-4] + "-viewplus.pdf", out[:-4] + "-lines.pdf"):
-        assert "792 x 792" in size(f)
+        assert "792 x 828" in size(f)
     out = str(tmp_path / "l.pdf")
     build_pdf(scene, out)
     assert "612 x 792" in size(out)
