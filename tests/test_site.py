@@ -1849,3 +1849,17 @@ def test_gemini_cut_off_plan_is_asked_again_with_less_thinking(site, tmp_path, m
     finally:
         settings.set("ai_model", "claude-sonnet-5-5")
     assert seen[:3] == ["skip-cutoff", "high", "high"] and sc["_guidelines"]["retried"] == "plan was not JSON"
+
+
+def test_embosser_version_is_laid_out_on_11_by_11_pages(tmp_path):
+    """Swell paper stays US Letter; the ViewPlus/APH version is its own layout on 11 x 11 inch pages, which
+    print upright and full size on 11.5 x 11 braille paper (a wider-than-tall page gets turned sideways)."""
+    import subprocess
+    from app.convert import build_pdf
+    scene = {"title": "Test", "items": [{"type": "text", "segments": [{"text": "A short page of text."}]}]}
+    out = str(tmp_path / "t.pdf")
+    build_pdf(scene, out)
+    size = lambda p: [l for l in subprocess.run(["pdfinfo", p], capture_output=True, text=True).stdout.splitlines()
+                      if l.startswith("Page size")][0]
+    assert "612 x 792" in size(out)
+    assert "792 x 792" in size(out[:-4] + "-viewplus.pdf")

@@ -1338,7 +1338,14 @@ def _boxes_fit_braille(fig, lay):
 DETAIL_VIEWS = False   # close-up views: graded worse in the Dec 7 blind test; off until reworked
 
 
+def _scene_json(scene):
+    import json as _json
+    return _json.dumps(scene, default=lambda o: o.tolist() if hasattr(o, "tolist") else
+                       sorted(o, key=str) if isinstance(o, (set, frozenset)) else float(o))
+
+
 def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
+    scene_in = None if os.environ.get("TACTILE_PAGE_MM") or not EMBOSSER_PAGE_MM else _scene_json(scene)
     lay = Layout(scene.get("title", ""), code, math_code)
     norm = lambda s: " ".join(str(s).lower().split()).strip(" .:")
     title = norm(scene.get("title", ""))
@@ -1414,11 +1421,41 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                     lay.add_text([{"text": part["_caption"]}])
                 lay.add_figure(part)
     lay.render(pdf_path)
+    if scene_in:
+        _embosser_layout(scene_in, pdf_path, code, math_code)
     qa = [p.qa() for p in lay.pages]
     from app import formats
     return {"pages": len(lay.pages), "qa": qa, "notes": list(dict.fromkeys(lay.notes)),   # each note once
             "brf": [formats.brf_page(p.runs) for p in lay.pages],
             "min_clearance_mm": min([q["min_clearance_mm"] for q in qa if q["min_clearance_mm"] is not None], default=None)}
+
+
+EMBOSSER_PAGE_MM = os.environ.get("EMBOSSER_PAGE_MM", "279.4x279.4")
+
+
+def _embosser_layout(scene_json, pdf_path, code, math_code):
+    """Lay the page out again on 11 x 11 inch pages for ViewPlus and APH embossers, and use that as the
+    -viewplus.pdf. Braille paper is 11.5 x 11; a page wider than it is tall gets turned sideways by browsers
+    and Word (ViewPlus FAQ 57), while an 11 x 11 page prints upright at full size (PixBlaster test, Dec 2026).
+    Done in a second process because the page size is fixed when the drawing engine loads."""
+    import tempfile, shutil, sys
+    base = pdf_path[:-4]
+    with tempfile.TemporaryDirectory() as t:
+        sp = os.path.join(t, "scene.json")
+        with open(sp, "w") as f:
+            f.write(scene_json)
+        env = dict(os.environ, TACTILE_PAGE_MM=EMBOSSER_PAGE_MM)
+        out = os.path.join(t, "e.pdf")
+        prog = ("import json, sys; from app.convert import build_pdf; "
+                "build_pdf(json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3], sys.argv[4])")
+        r = subprocess.run([sys.executable, "-c", prog, sp, out, code, math_code], env=env,
+                           cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode == 0 and os.path.exists(out[:-4] + "-viewplus.pdf"):
+            shutil.copy(out[:-4] + "-viewplus.pdf", base + "-viewplus.pdf")
+        else:                                        # keep the letter-size embosser file rather than none
+            import logging
+            logging.getLogger(__name__).warning("11x11 embosser layout failed: %s", r.stderr[-2000:])
 
 
 def previews(pdf_path, out_dir, dpi=60):

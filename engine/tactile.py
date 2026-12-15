@@ -10,7 +10,9 @@ import numpy as np, cv2, louis
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
 
-PAGE_W, PAGE_H = 215.9, 279.4          # US Letter, mm
+# US Letter (mm) for swell paper; the embosser version is laid out separately on 11 x 11 inch pages
+# (TACTILE_PAGE_MM), which fit 11.5 x 11 braille paper without a browser turning them sideways.
+PAGE_W, PAGE_H = (float(v) for v in __import__("os").environ.get("TACTILE_PAGE_MM", "215.9x279.4").split("x"))
 MARGIN = 12.7
 # Library of Congress / BANA braille geometry (mm)
 DOT_PITCH = 2.34      # dot-to-dot within a cell

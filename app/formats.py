@@ -59,23 +59,6 @@ def fix_viewplus_pdf(path: str):
                     f.Widths = pikepdf.Array([600] * 95)
                     f.FontDescriptor = desc
                     done.add(f.objgen)
-        # ViewPlus and APH embossers default to 11.5 x 11 inch braille paper, and a letter-size page makes the
-        # status monitor report "Invalid data" though it embosses correctly. An 11.5 x 11 page is wider than it
-        # is tall, so the browser turned it sideways and shrank it to fit (PixBlaster test, Dec 2026): pages stay
-        # letter size unless VP_PAGE_W_IN / VP_PAGE_H_IN are set.
-        w_in = float(os.environ.get("VP_PAGE_W_IN", "8.5"))
-        h_in = float(os.environ.get("VP_PAGE_H_IN", "11"))
-        for page in pdf.pages:
-            mb = [float(v) for v in page.obj.MediaBox]
-            W, H = w_in * 72, h_in * 72
-            dx, dy = (W - (mb[2] - mb[0])) / 2, (H - (mb[3] - mb[1]))
-            if abs(dx) < 0.5 and abs(dy) < 0.5:
-                continue
-            page.contents_add(pdf.make_stream(f"q 1 0 0 1 {dx:.2f} {dy:.2f} cm".encode()), prepend=True)
-            page.contents_add(pdf.make_stream(b"Q"), prepend=False)
-            page.obj.MediaBox = [0, 0, W, H]
-            if "/CropBox" in page.obj:
-                del page.obj["/CropBox"]
         pdf.save(path)
 
 
