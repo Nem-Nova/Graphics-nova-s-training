@@ -1430,7 +1430,10 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
             "min_clearance_mm": min([q["min_clearance_mm"] for q in qa if q["min_clearance_mm"] is not None], default=None)}
 
 
-EMBOSSER_PAGE_MM = os.environ.get("EMBOSSER_PAGE_MM", "279.4x279.4")
+# Off by default: on a PixBlaster printing from Edge, an 11 x 11 page came out shrunk to about three quarters
+# size (3-4 inches spare on the right, 2 at the bottom), while letter pages print at full size. Set
+# EMBOSSER_PAGE_MM (e.g. "279.4x279.4") to lay the embosser version out on another page size.
+EMBOSSER_PAGE_MM = os.environ.get("EMBOSSER_PAGE_MM", "")
 
 
 def _embosser_layout(scene_json, pdf_path, code, math_code):
