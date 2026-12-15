@@ -13,6 +13,9 @@ from reportlab.lib.units import mm
 # Page size in mm: US Letter unless TACTILE_PAGE_MM says otherwise. An order on other paper (11.5 x 11 braille
 # paper, A4) is laid out in a separate process with TACTILE_PAGE_MM set (app/convert.py _build_on_paper).
 PAGE_W, PAGE_H = (float(v) for v in __import__("os").environ.get("TACTILE_PAGE_MM", "215.9x279.4").split("x"))
+MARGIN_FOR_CELLS = 12.7
+# braille cells on one line between the margins: 30 on letter paper, 40 on 11-inch-wide braille paper
+LINE_CELLS = int((PAGE_W - 2 * MARGIN_FOR_CELLS) // 6.2)
 MARGIN = 12.7
 # Library of Congress / BANA braille geometry (mm)
 DOT_PITCH = 2.34      # dot-to-dot within a cell
@@ -116,9 +119,10 @@ def cell_dots(mask, x, y):
             out.append((x + col*DOT_PITCH, y + row*DOT_PITCH))
     return out
 
-def wrap_cells(cells, max_cells=30):
-    """Braille cells word-wrapped into lines of at most max_cells. A word longer than a whole line (a web
+def wrap_cells(cells, max_cells=None):
+    """Braille cells word-wrapped into lines of at most max_cells (default: a full line on this paper). A word longer than a whole line (a web
     address, a long formula) is divided across lines, so nothing runs past the margin."""
+    max_cells = max_cells or LINE_CELLS
     words, cur = [], []
     for m in list(cells) + [0]:
         if m == 0:
@@ -192,7 +196,7 @@ class Page:
             cv2.fillPoly(self.grid, [p], 255)
         cv2.polylines(self.grid, [p], closed, 255, max(1, int(width*self.RES)))
 
-    def place_lines(self, text, x, y, max_cells=30):
+    def place_lines(self, text, x, y, max_cells=None):
         """Word-wrapped braille paragraph; returns the y below it."""
         for line in wrap_cells(self._cells(text), max_cells):
             self.place_cells(line, x, y); y += LINE_PITCH

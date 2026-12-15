@@ -26,7 +26,7 @@ from engine import textures
 from engine.tactile import (wrap_cells, Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
-from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH, DOT_PITCH
+from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH, DOT_PITCH, LINE_CELLS
 
 KEY_RESERVE = LINE_PITCH * 3.2
 FIG_PAD = 10
@@ -403,6 +403,10 @@ def _detail_gap(fig):
     return fig["_gap"]
 
 
+# the longest a figure may be: the width between the margins less a little (186 mm on letter paper)
+FULL = PAGE_W - 2 * MARGIN - 4.5
+
+
 def target_long_side(fig):
     """Long side (mm). A page's only figure, or a drawing, fills the page; others get room for their labels,
     and any figure grows until its close-together lines sit at least MIN_DETAIL_GAP apart."""
@@ -411,14 +415,14 @@ def target_long_side(fig):
     if fig.get("_detail_view"):
         return 160.0                     # a close-up of a busy spot, large but with room for its caption and key
     if fig.get("_solo") or fig.get("kind") == "artwork" or fig.get("graph_type") == "map":
-        return 186.0                     # maps fill the page: outlines and borders need the size
+        return FULL                      # maps fill the page: outlines and borders need the size
     labels = len(fig.get("labels", []))
     # grid lines and tick marks say little about how big a figure must be; outlines and parts do
     shapes = sum(0.25 if sh.get("weight") in ("grid", "detail") else 1 for sh in fig["shapes"])
     if labels <= 4 and shapes <= 10:
         base = float(np.clip(45 + 6*labels + 2*shapes, 65, 90))   # simple figure: clock, fraction circle, grid
     else:
-        base = float(np.clip(60 + 8*labels + 3*shapes, 90, 186))
+        base = float(np.clip(60 + 8*labels + 3*shapes, 90, FULL))
     if fig.get("graph_type") in MIN_SEGMENT:
         # Chemistry bonds and circuit wires must be long enough to fit a braille symbol or label beside each
         # end (element symbols at atoms, component names along wires).
@@ -428,12 +432,12 @@ def target_long_side(fig):
         if segs:
             (mx, my), (Mx, My) = figure_bbox(fig)
             med = float(np.median(segs))
-            base = max(base, min(MIN_SEGMENT[fig["graph_type"]] / med * max(Mx - mx, My - my, 1), 186.0))
+            base = max(base, min(MIN_SEGMENT[fig["graph_type"]] / med * max(Mx - mx, My - my, 1), FULL))
     gap = _detail_gap(fig)
     if gap:
         (mx, my), (Mx, My) = figure_bbox(fig)
         need = MIN_DETAIL_GAP / gap * max(Mx - mx, My - my, 1)
-        base = max(base, min(need, 186.0))
+        base = max(base, min(need, FULL))
     return base
 
 
@@ -535,7 +539,7 @@ class Layout:
         y = MARGIN
         if self.title:        # BANA 5.3.1: the title is a centred heading
             tcells = self.cells([{"text": self.title}])
-            if len(tcells) <= 30:                 # a centred title must fit between the margins
+            if len(tcells) <= LINE_CELLS:         # a centred title must fit between the margins
                 p.place_cells(tcells, (PAGE_W - braille_size(tcells)[0]) / 2, MARGIN)
                 y = MARGIN + LINE_PITCH
             else:
@@ -556,7 +560,7 @@ class Layout:
     def keep_with_figure(self, segments, fig):
         """A short heading right before a figure starts a new page with it, rather than being left
         alone at the bottom of a page while its figure goes to the next one."""
-        lines = math.ceil(len(self.cells(segments)) / 30)
+        lines = math.ceil(len(self.cells(segments)) / LINE_CELLS)
         if 0 < lines <= 3:
             fig["_after_heading"] = True
         if lines == 0 or lines > 3 or getattr(self.page, "closed", False) or self.y <= self.page.top + 1:
@@ -572,7 +576,7 @@ class Layout:
         cells = self.cells(segments)
         if not cells:
             return
-        lines = wrap_cells(cells, 30)
+        lines = wrap_cells(cells, LINE_CELLS)
         if getattr(self.page, "closed", False):
             self.new_page()
         self._row = None
@@ -607,7 +611,7 @@ class Layout:
     def _pad2(self, fig):
         """Space a figure needs above and below its drawing: padding, plus its own note's lines when it has one
         (a note that belongs to the figure is drawn with it, so it can't be left behind on another page)."""
-        n = len(wrap_cells(self._tn_cells(fig), 30))
+        n = len(wrap_cells(self._tn_cells(fig), LINE_CELLS))
         below = LINE_PITCH if fig.get("_edge_numbers") else 0.0       # the grid's x numbers under its bottom edge
         return 2*FIG_PAD + below + (n * LINE_PITCH + LINE_PITCH * 0.3 if n else 0.0)
 
@@ -797,7 +801,7 @@ class Layout:
             if fig.get("graph_type") in CHART_TYPES:
                 # A chart may be narrowed without shrinking its height, so each row keeps a full braille line
                 # beside it and the names still fit at the left (BANA bar graphs: one bar per braille line).
-                s_v = min(room_h / bh, 186.0 / bh, max(s_default, s_wide))
+                s_v = min(room_h / bh, FULL / bh, max(s_default, s_wide))
                 xr = (PAGE_W - MARGIN - 6 - x_left - need) / (bw * s_v)
                 if 0.35 <= xr < 1:
                     cands.add((round(s_v, 5), need, round(xr, 4)))
@@ -885,7 +889,7 @@ class Layout:
         tn = self._tn_cells(fig)
         tn_h = 0.0
         if tn:
-            new_top = p.place_lines(tn, x0, top, max_cells=min(30, int((x1 - x0) // CELL_PITCH))) + LINE_PITCH * 0.3
+            new_top = p.place_lines(tn, x0, top, max_cells=min(LINE_CELLS, int((x1 - x0) // CELL_PITCH))) + LINE_PITCH * 0.3
             tn_h, top = new_top - top, new_top
         if has_num:
             p.place_text(self.cells([{"text": fig["number"]}]), x0, top)
