@@ -56,6 +56,8 @@ AI_CACHE_READ_MULT = float(os.environ.get("AI_CACHE_READ_MULT", "0.05"))
 # Paper sizes a customer can choose. Every download for the order is laid out on that page.
 PAPERS = {
     "letter": ("Letter, 8.5 by 11 inches: swell paper and most printers", (215.9, 279.4)),
-    "braille": ("Braille paper, 11.5 by 11 inches: tractor-feed embosser paper", (292.1, 279.4)),
+    # laid out 11 x 11: a page wider than it is tall is turned sideways by browsers and Word even with the
+    # embosser set to 11.5 x 11 (PixBlaster test, Dec 2026; ViewPlus FAQ 57 gives the same 11 x 11 fix)
+    "braille": ("Braille paper, 11.5 by 11 inches: tractor-feed embosser paper", (279.4, 279.4)),
     "a4": ("A4, 210 by 297 millimetres", (210.0, 297.0)),
 }

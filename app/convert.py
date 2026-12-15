@@ -1306,7 +1306,7 @@ def _boxes_fit_braille(fig, lay):
         pairs.append(((sum(xs) / len(xs), sum(ys) / len(ys)), max(xs) - min(xs), mine[0]))
     # roomy boxes: about 7 mm of blank space around the braille, so the box edge isn't mistaken for a dot
     width = max(len(lay.cells(lb["segments"])) for _, _, lb in pairs) * CELL_PITCH + 14
-    height = 2 * DOT_PITCH + 14
+    height = 2 * DOT_PITCH + 20          # about a 1 inch tall box, like the print tags (readers found 18 mm cramped)
 
     def groups(vals, tol):
         out = []
