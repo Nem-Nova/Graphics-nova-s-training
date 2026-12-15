@@ -65,6 +65,10 @@ def make_key(name, used):
         for c in cands:
             if _key_ok(c, used):
                 return c
+    # No letters (a number, a symbol): a letter key, never a number standing in for another number
+    for c in (a + b for a in "abcdefghijklmnopqrstuvwxyz" for b in "abcdefghijklmnopqrstuvwxyz"):
+        if c not in used and _key_ok(c, used):
+            return c
     n = 1
     while f"#{n}" in used:
         n += 1

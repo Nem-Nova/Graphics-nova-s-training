@@ -26,7 +26,7 @@ from engine import textures
 from engine.tactile import (wrap_cells, Page, PAGE_W, PAGE_H, MARGIN, LINE_PITCH, CELL_PITCH,
                             ellipse_pts)
 from app.braille import rich_cells, translator
-from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH
+from engine.tactile import draw_point, POINT_SIZE, NUM_IND, _key_sort, braille_size, CELL_PITCH, DOT_PITCH
 
 KEY_RESERVE = LINE_PITCH * 3.2
 FIG_PAD = 10
@@ -646,12 +646,18 @@ class Layout:
         left = right = 0.0
         for lb in fig.get("labels", []):
             x = lb["anchor"][0]
-            w = len(self.cells(lb["segments"])) * CELL_PITCH + 3
+            # the label, its 3 mm gap and the point or line end it labels (measured: +3 left "24" beside a
+            # number line's end dot no room and sent it to the key)
+            w = len(self.cells(lb["segments"])) * CELL_PITCH + 8
             if lb.get("_side") == 180 or (lb.get("_side") is None and x - mx < 0.04 * bw):
                 left = max(left, w)
             elif lb.get("_side") is None and Mx - x < 0.04 * bw:
                 right = max(right, w)
         return min(left, 24.0), min(right, 24.0)   # measured: larger caps push more labels into keys
+
+    @staticmethod
+    def _key_count(p):
+        return len(p.key) + len(p.tkey) + len(p.lkey) + len(p.pkey)
 
     def _edge_room(self, fig):
         return max(self._edge_rooms(fig))
@@ -730,8 +736,11 @@ class Layout:
         if narrow and bh * s_full + self._pad2(fig) + LINE_PITCH <= self.room() + (0 if self.page.key else 0):
             trial = copy.deepcopy(self.page)
             n_notes = len(self.notes)
+            nk = self._key_count(self.page)
             h = self._draw(trial, fig, MARGIN, half_r, top, s_full, num_above=True)
-            if h is not None and len(self.notes) == n_notes and self._clear(trial):
+            # a half-width column only when every label fits beside its spot: squeezing a figure into half
+            # the page to leave room for another is not worth a label sent to the key
+            if h is not None and len(self.notes) == n_notes and self._clear(trial) and self._key_count(trial) == nk:
                 self.pages[-1] = self.page = trial
                 self.y = top + h
                 self._row = {"page": self.page, "top": top}
@@ -886,7 +895,9 @@ class Layout:
         # BANA 2.7: at the left margin, not centred (a little room is kept for labels on the left edge)
         sx = s * (fig.get("_xr") or 1.0)          # charts may be narrowed without changing their height
         slack = max(avail_w - bw*sx, 0.0)
-        ox = x_left + max(min(slack / 2, 18.0), fig.get("_left_room") or 0.0, min(self._edge_rooms(fig)[0], slack))
+        # the left edge room was taken out of the width the figure was sized to, so it is always there to use
+        ox = x_left + max(min(slack / 2, 18.0), fig.get("_left_room") or 0.0,
+                          min(self._edge_rooms(fig)[0], max(slack, x1 - x_left - bw*sx - 6)))
         oy = top + pad
         T = lambda pt: (ox + (pt[0]-mx)*sx, oy + (pt[1]-my)*s)
         textured = []          # (outline in mm, texture, meaning): filled after labels are placed
@@ -1273,6 +1284,56 @@ class Layout:
             formats.fix_viewplus_pdf(base + "-viewplus.pdf")
 
 
+def _boxes_fit_braille(fig, lay):
+    """A figure that is only boxes with one label in each (tags, cards, answer boxes) is redrawn with every box
+    wide enough for its braille, in the same rows and columns, so the words sit inside their boxes instead of
+    out on lead lines. Print boxes are sized for print letters, which are far smaller than braille."""
+    shapes, labels = fig.get("shapes") or [], fig.get("labels") or []
+    boxes = [sh for sh in shapes if sh.get("kind") == "polygon" and len(sh.get("points") or []) in (4, 5)
+             and not sh.get("texture")]
+    if len(boxes) < 2 or len(boxes) != len(shapes) or len(labels) != len(boxes):
+        return fig
+
+    def inside(pt, sh):
+        xs, ys = [q[0] for q in sh["points"]], [q[1] for q in sh["points"]]
+        return min(xs) <= pt[0] <= max(xs) and min(ys) <= pt[1] <= max(ys)
+    pairs = []
+    for sh in boxes:
+        mine = [lb for lb in labels if inside(lb["anchor"], sh)]
+        if len(mine) != 1:
+            return fig
+        xs, ys = [q[0] for q in sh["points"]], [q[1] for q in sh["points"]]
+        pairs.append(((sum(xs) / len(xs), sum(ys) / len(ys)), max(xs) - min(xs), mine[0]))
+    width = max(len(lay.cells(lb["segments"])) for _, _, lb in pairs) * CELL_PITCH + 9
+    height = 2 * DOT_PITCH + 10
+
+    def groups(vals, tol):
+        out = []
+        for v in sorted(vals):
+            if not out or v - out[-1][-1] > tol:
+                out.append([v])
+            else:
+                out[-1].append(v)
+        return [sum(g) / len(g) for g in out]
+    tol = 0.5 * min(w for _, w, _ in pairs)
+    cols = groups([c[0] for c, _, _ in pairs], tol)
+    rows = groups([c[1] for c, _, _ in pairs], tol)
+    pitch_x, pitch_y = width + 14, height + 8
+    if len(cols) * pitch_x > PAGE_W - 2 * MARGIN - 10:
+        return fig                                   # too wide: leave it to the usual layout
+    new_shapes, new_labels = [], []
+    for (cx, cy), _, lb in pairs:
+        i = min(range(len(cols)), key=lambda k: abs(cols[k] - cx))
+        j = min(range(len(rows)), key=lambda k: abs(rows[k] - cy))
+        x0, y0 = i * pitch_x, j * pitch_y
+        new_shapes.append({"kind": "polygon", "weight": "main", "style": "solid", "filled": False,
+                           "points": [[x0, y0], [x0 + width, y0], [x0 + width, y0 + height], [x0, y0 + height]]})
+        new_labels.append({**lb, "anchor": [x0 + width / 2, y0 + height / 2]})
+    out = {**fig, "shapes": new_shapes, "labels": new_labels}
+    out["_same_size"] = max(len(cols) * pitch_x, len(rows) * pitch_y)      # drawn at braille size, not scaled
+    return out
+
+
 DETAIL_VIEWS = False   # close-up views: graded worse in the Dec 7 blind test; off until reworked
 
 
@@ -1332,6 +1393,7 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb"):
                                  "given in the problem.")
                 if lay.english:
                     lay.add_tn("The drawing below is not at print size.")
+            it = _boxes_fit_braille(it, lay)
             parts = [it]
             if DETAIL_VIEWS and not it.get("_detail"):
                 # Lay the figure out once on its own; if its keyed labels bunch in one part, draw an overview

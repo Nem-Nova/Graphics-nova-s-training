@@ -1306,12 +1306,13 @@ def test_bana_key_symbols():
     for name in ["stomach", "Africa", "aorta", "cecum", "liver", "x", "元素"]:
         k = make_key(name, used)
         if not k.startswith("#"):
-            assert len(k) == 2 and k[0] == name.lower()[0]
+            assert len(k) == 2 and (k[0] == name.lower()[0] or not name.isascii())
             assert any(LETTER_DOTS[c] & 0b100100 for c in k)        # dot 3 or dot 6 (BANA 5.8.1.2)
             assert k not in ("aa", "ac", "cc", "ca")
         assert k not in used
         used.add(k)
-    assert make_key("元素", set()) == "#1" and key_cells("#12")[0] == 60
+    # a label with no English letters (a number, Chinese) gets a letter key: never a number standing for a number
+    assert make_key("24", set()).isalpha() and make_key("元素", set()).isalpha() and key_cells("#12")[0] == 60
 
 
 def test_bana_numeric_indicator_left_off_number_lines(tmp_path):
