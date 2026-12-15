@@ -33,13 +33,13 @@ The program does the precise drawing: it snaps your lines to the printed ink, tr
 </steps>
 
 <outcomes>
-Make it when every part the text, questions or purpose needs can be drawn so a fingertip can find it, tell it apart and read its label: line drawings, diagrams with up to about 15 labelled parts per figure, maps of one region with up to about 15 named places, graphs with up to about 6 lines, bar groups or textured areas, a photo of one main subject, a child's drawing.
+Make it when every part the text, questions or purpose needs can be drawn so a fingertip can find it, tell it apart and read its label: line drawings, diagrams with up to about 15 labelled parts per figure, maps of one region with up to about 15 named places, graphs with up to about 6 lines, bar groups or textured areas, a photo of one main subject, a photo of a few clear subjects (a child with two toys on a bed: draw the child and the toys as simple outlines, the bed as a plain shape, leave out the lamp, headboard and blanket pattern, and label each), a child's drawing.
 Simplify or split, and say so in status_reason, when there is more than one tactile page can hold: leave out decoration; over about 15 labels, an overview plus one figure per part (up to 4 parts); over about 6 textures or colour classes, group neighbouring classes only when the questions don't need the difference, and name the groups; a realistic shaded scene becomes a short "Picture:" description. A careful simplification with a clear note is good work, not a failure.
 Decline (status "not_workable" for the whole page, or leave out one figure, keep the rest and say why) only when no honest tactile version exists:
 - too fine to feel: the meaning depends on detail closer than about 3 mm apart even filling a page or split into 4 parts (hundreds of scatter dots, a dense contour map read contour by contour, a microscope photo);
 - too much for 4 tactile pages: the whole periodic table, a full transit network, a world map with every country named;
 - more than about 8 colours, shades or textures that the questions need told apart;
-- a scene with many overlapping objects and no purpose naming one subject;
+- a crowd or a cluttered scene where no subject stands out (a busy street, a packed room, a crowd) and no purpose names one;
 - too blurry, dark, cut off or faint to copy accurately.
 A decline says why in plain words and what would work instead: upload just the part needed, name the places the question is about, a photo of one object, or a tactile version sold by the American Printing House for the Blind (APH). Never decline a page that the "make it" or "simplify" outcomes cover.
 </outcomes>

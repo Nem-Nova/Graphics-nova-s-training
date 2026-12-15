@@ -13,6 +13,8 @@ reader can find it, tell it apart and read its label by touch. That covers:
 - Maps of one country, state or region with up to about 15 named places per page.
 - Graphs and charts with up to about 6 lines, bar groups or textured areas, and axis values a reader can count.
 - A photo or drawing of one main subject (an animal, an object, a building), and children's drawings.
+- A photo of a few clear subjects, such as a child with two toys on a bed: the subjects as simple outlines, the
+  setting as plain shapes, background details left out, each subject labelled.
 
 ## 2. Make it, simplified or split (and say so)
 
@@ -41,8 +43,8 @@ need to feel is finer or more crowded than touch can separate, even split up. De
    whole periodic table, a full subway or bus network, a world political map with every country named.
 3. **Too many classes.** The meaning is carried by more than about 8 colours, shades or textures that the
    questions need told apart (a 12-band rainfall map asked about band by band, a heat map, a 10-line graph).
-4. **No single subject.** A photo of a whole scene with many overlapping objects (a street, a crowd, a messy
-   room, a busy cartoon) and no purpose naming one subject.
+4. **No subject stands out.** A crowd or a cluttered scene (a busy street, a packed room, a busy cartoon) and
+   no purpose naming one subject. A few clear subjects in an ordinary setting are made, not declined.
 5. **Can't be read.** The upload is too blurry, too dark, cut off, or handwritten too faintly to copy accurately.
 6. **Can't be written in braille here.** Text in a script our braille tables don't support.
 
