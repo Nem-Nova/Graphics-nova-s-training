@@ -283,6 +283,19 @@ CLASSIFY_SYSTEM = ("You sort pages before a tactile graphics transcriber works o
 CLOSING = "Think the problem through before you answer."
 
 
+PERSONAL = """<personal_picture>
+This order is a personal picture to enjoy by touch (a family photo, a pet, a child's drawing), not schoolwork.
+These rules come first for it; where they differ from the rules above, follow these.
+- The goal is a picture someone recognises and enjoys with their hands, not a faithful copy of the print.
+- Draw the main subjects big and simple. Put your coordinates around the subjects only and leave out empty background, so the drawing can be enlarged to fill the page.
+- People and animals: a clear outline of the whole body with arms, legs, hands, feet, ears and tail where they show, and the head as an outline with the hair line. No eyes, nose or mouth. Fill each person or animal with its own texture so it stands apart from what it is lying or standing on.
+- Background: only what tells the reader where the subjects are (the edge of a bed, the ground line), as a plain outline. Leave out furniture, patterns, shadows and anything behind.
+- Labels: name each subject once, using the customer's names for them when given. At most about 6 labels. No key unless a texture needs one.
+- Start with one text item, "Picture:" and one or two plain sentences on what the picture shows.
+- Decline only when the picture can't be made out at all (too dark, too blurry, nothing recognisable). A busy photo is simplified, never declined.
+</personal_picture>"""
+
+
 def modules_for(topics, revision=False):
     if topics is None:
         mods = list(ALL_MODULES)
@@ -297,7 +310,7 @@ def modules_for(topics, revision=False):
     return mods
 
 
-def build_system(topics=None, revision=False, rules=None, flavor="claude"):
+def build_system(topics=None, revision=False, rules=None, flavor="claude", personal=False):
     """The full instructions for one page: core, the topic sections it needs, house rules, closing line.
     flavor "gemini": coordinates on Gemini's native 0-1000 scale and the plan returned as JSON (same content)."""
     mods = modules_for(topics, revision)
@@ -317,5 +330,7 @@ def build_system(topics=None, revision=False, rules=None, flavor="claude"):
         parts.append("<house_rules>\nRules from Nova's Training's tactile graphics expert, learned from earlier "
                      "orders. Where one differs from the guidance above, the house rule wins.\n" +
                      "\n".join(f"- {r}" for r in rules) + "\n</house_rules>")
+    if personal:
+        parts.append(PERSONAL)
     parts.append(CLOSING)
     return "\n\n".join(parts)

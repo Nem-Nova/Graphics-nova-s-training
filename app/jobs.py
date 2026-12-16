@@ -98,6 +98,7 @@ def process(oid: str):
     brf_pages = []
     skipped = []                                   # pages left out: [{"page": n, "reason": "..."}]
     workable = 0
+    mode_kw = {"mode": o.get("mode") or "professional", "subjects": o.get("subjects") or ""}
     for i, src in enumerate(pages, 1):
         prepared = os.path.join(d, f"ai-{i}.png")
         if not os.path.exists(prepared):
@@ -110,11 +111,11 @@ def process(oid: str):
             try:
                 if expert:
                     scene = AI_READ(prepared, purpose=o["purpose"] or "", feedback="", previous=previous,
-                                    expert=expert, history=history, rules=rules)
+                                    expert=expert, history=history, rules=rules, **mode_kw)
                 else:
                     scene = AI_READ(prepared, purpose=o["purpose"] or "",
                                     feedback=(o["feedback"] or "") if revising else "", previous=previous,
-                                    rules=rules)
+                                    rules=rules, **mode_kw)
                 break
             except Exception:
                 log.warning("page %s of %s failed (attempt %s):\n%s", i, oid, attempt + 1, traceback.format_exc())
@@ -176,6 +177,8 @@ def process(oid: str):
         try:
             refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
             pdf = os.path.join(d, f"out-{i}.pdf")
+            if mode_kw["mode"] == "personal":
+                refined["_personal"] = True
             res = build_pdf(refined, pdf, o["code"], o["math_code"], paper=o.get("paper") or "letter")
         except Exception:
             workable -= 1

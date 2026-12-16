@@ -202,7 +202,8 @@ def classify_page(data: str, purpose: str, api_key: str, client, headers) -> tup
     return None, used
 
 
-def request_text(w, h, purpose="", feedback="", previous=None, expert="", history="", coords="pixels"):
+def request_text(w, h, purpose="", feedback="", previous=None, expert="", history="", coords="pixels",
+                 personal=False, subjects=""):
     """The words sent with the picture: its size, the purpose, the order's history, expert instructions and,
     for a revision, the previous plan with the requested changes."""
     if coords == "pixels":
@@ -210,7 +211,13 @@ def request_text(w, h, purpose="", feedback="", previous=None, expert="", histor
     else:
         text = ("Coordinates: give every x and y on a 0 to 1000 scale across the image (x from the left edge, "
                 "y from the top edge), and radii on the same scale.\n")
-    text += f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n"
+    if personal:
+        text += "Order type: a personal picture to enjoy by touch (see <personal_picture>).\n"
+        if subjects:
+            text += f"Who or what is in the picture, in the customer's words: {subjects}\n"
+        text += f"What the customer wants from it: {purpose or '(not given)'}\n"
+    else:
+        text += f"Purpose given by the customer: {purpose or '(not given; keep what a student would need)'}\n"
     if history:
         text += f"\nEarlier in this order (oldest first):\n{history[:6000]}\n"
     if expert:
@@ -232,23 +239,25 @@ def request_text(w, h, purpose="", feedback="", previous=None, expert="", histor
 
 def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: dict | None = None,
               api_key: str | None = None, client: httpx.Client | None = None, expert: str = "",
-              history: str = "", rules: list[str] | None = None) -> dict:
+              history: str = "", rules: list[str] | None = None, mode: str = "professional",
+              subjects: str = "") -> dict:
+    personal = mode == "personal"
     if current_model().startswith("gemini"):
         from app import gemini
         return gemini.read_page(image_path, purpose=purpose, feedback=feedback, previous=previous, expert=expert,
-                                history=history, rules=rules)
+                                history=history, rules=rules, personal=personal, subjects=subjects)
     api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
     import cv2
     h, w = cv2.imread(image_path).shape[:2]
     data = base64.standard_b64encode(open(image_path, "rb").read()).decode()
-    text = request_text(w, h, purpose, feedback, previous, expert, history)
+    text = request_text(w, h, purpose, feedback, previous, expert, history, personal=personal, subjects=subjects)
     from app import settings
     from app import prompt as P
     own = client is None
     client = client or httpx.Client(timeout=600)
     headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     topics, cls_used = classify_page(data, purpose, api_key, client, headers)
-    full = P.build_system(topics, revision=previous is not None and bool(feedback), rules=rules)
+    full = P.build_system(topics, revision=previous is not None and bool(feedback), rules=rules, personal=personal)
     guidelines = {"topics": topics if topics is not None else "all (first look failed)",
                   "sections": P.modules_for(topics, previous is not None and bool(feedback))}
     system = full

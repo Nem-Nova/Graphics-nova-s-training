@@ -22,10 +22,27 @@
       aria-describedby="files-hint{{ ' files-error' if 'files' in err }}{{ ' files-kept' if held }}"{{ ' aria-invalid="true"'|safe if 'files' in err }}>
   </div>
 
+  <fieldset class="field{{ ' has-error' if 'mode' in err }}" id="mode" aria-describedby="mode-hint{{ ' mode-error' if 'mode' in err }}">
+    <legend>What is this picture for?</legend>
+    <p class="hint" id="mode-hint">We treat the two differently. Personal pictures are drawn big and simple to enjoy by touch. School and work pages follow the full tactile graphics rules, and we decline a page we can't reproduce accurately, at no charge.</p>
+    {% if 'mode' in err %}<p class="error" id="mode-error">{{ err['mode'] }}</p>{% endif %}
+    <div class="choice"><input type="radio" id="mode-personal" name="mode" value="personal"{{ ' checked' if form.mode == 'personal' }}>
+      <label for="mode-personal">Personal: a photo or drawing to enjoy, such as family, pets or a child's artwork</label></div>
+    <div class="choice"><input type="radio" id="mode-professional" name="mode" value="professional"{{ ' checked' if form.mode == 'professional' }}>
+      <label for="mode-professional">School or work: worksheets, textbooks, diagrams, charts and maps</label></div>
+  </fieldset>
+
+  <div class="field{{ ' has-error' if 'purpose' in err }}">
+    <label for="purpose">What does the reader need from it? (required for school or work)</label>
+    <p class="hint" id="purpose-hint">For school or work, tell us what matters, for example "the parts of a plant cell" or "find the missing angle". For a personal picture it's optional.</p>
+    {% if 'purpose' in err %}<p class="error" id="purpose-error">{{ err['purpose'] }}</p>{% endif %}
+    <textarea id="purpose" name="purpose" rows="3" maxlength="1500" aria-describedby="purpose-hint{{ ' purpose-error' if 'purpose' in err }}"{{ ' aria-invalid="true"'|safe if 'purpose' in err }}>{{ form.purpose or '' }}</textarea>
+  </div>
+
   <div class="field">
-    <label for="purpose">What does the reader need to learn from it? (optional)</label>
-    <p class="hint" id="purpose-hint">Helps us decide what to keep on busy pictures. For example: "the parts of a plant cell" or "find the missing angle".</p>
-    <textarea id="purpose" name="purpose" rows="3" maxlength="1500" aria-describedby="purpose-hint">{{ form.purpose or '' }}</textarea>
+    <label for="subjects">Who or what is in the picture? (optional, personal pictures)</label>
+    <p class="hint" id="subjects-hint">Names to use in the braille, for example "Mila, her Minnie and Mickey toys".</p>
+    <input type="text" id="subjects" name="subjects" maxlength="300" value="{{ form.subjects or '' }}" aria-describedby="subjects-hint">
   </div>
 
   <h3 class="form-step"><span class="num" aria-hidden="true">2</span> Braille</h3>

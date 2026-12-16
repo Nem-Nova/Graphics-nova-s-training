@@ -136,7 +136,8 @@ def classify(client, model, data, purpose):
     return None, {}
 
 
-def read_page(image_path, purpose="", feedback="", previous=None, expert="", history="", rules=None):
+def read_page(image_path, purpose="", feedback="", previous=None, expert="", history="", rules=None,
+              personal=False, subjects=""):
     import cv2
     from app import ai, prompt as P
     model = ai.current_model()
@@ -145,13 +146,14 @@ def read_page(image_path, purpose="", feedback="", previous=None, expert="", his
     if previous is not None:              # the previous plan in Gemini's 0-1000 coordinates
         previous = _scale_scene(json.loads(json.dumps({k: v for k, v in previous.items() if not k.startswith("_")})),
                                 1000.0 / w, 1000.0 / h)
-    text = ai.request_text(w, h, purpose, feedback, previous, expert, history, coords="norm1000")
+    text = ai.request_text(w, h, purpose, feedback, previous, expert, history, coords="norm1000",
+                           personal=personal, subjects=subjects)
     revision = previous is not None and bool(feedback)
     with httpx.Client(timeout=900) as client:
         topics, used = classify(client, model, data, purpose)
         used = _add({"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
                      "cache_read_input_tokens": 0, "calls": 0}, used)
-        system = P.build_system(topics, revision=revision, rules=rules, flavor="gemini")
+        system = P.build_system(topics, revision=revision, rules=rules, flavor="gemini", personal=personal)
         guidelines = {"topics": topics if topics is not None else "all (first look failed)",
                       "sections": P.modules_for(topics, revision)}
         key = hashlib.sha256(json.dumps([model, ai.PLAN_VERSION, system, text, hashlib.sha256(data.encode()).hexdigest()])

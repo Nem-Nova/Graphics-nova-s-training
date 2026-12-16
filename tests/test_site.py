@@ -82,8 +82,10 @@ def site(tmp_path, monkeypatch):
 
 
 def upload(client, files, purpose="find the missing side", code="ueb2", math="ueb", email="teacher@school.org", rights="yes",
-           test_key="", name=""):
-    data = {"email": email, "purpose": purpose, "code": code, "math_code": math, "test_key": test_key, "name": name}
+           test_key="", name="", mode=None, subjects=""):
+    mode = mode or ("professional" if purpose.strip() else "personal")
+    data = {"email": email, "purpose": purpose, "code": code, "math_code": math, "test_key": test_key, "name": name,
+            "mode": mode, "subjects": subjects}
     if rights:
         data["rights"] = rights
     return client.post("/order", data=data, files=[("files", (os.path.basename(f), open(f, "rb"))) for f in files],
@@ -489,7 +491,7 @@ def test_phone_upload_without_extension_and_picker(site):
     client, jobs, calls, db = site
     assert 'accept="image/*,application/pdf' in client.get("/").text   # phones offer camera + photos + files
     with open(os.path.join(FIX, "pythag_scan.jpg"), "rb") as f:
-        r = client.post("/order", data={"email": "a@b.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+        r = client.post("/order", data={"email": "a@b.org", "rights": "yes", "code": "ueb2", "math_code": "ueb", "mode": "personal"},
                         files=[("files", ("image", f, "image/jpeg"))], follow_redirects=False)
     assert r.status_code == 303
 
@@ -565,10 +567,10 @@ def test_odd_file_names_are_read_by_contents(site):
     client, jobs, calls, db = site
     data = open(os.path.join(FIX, "pythag_scan.jpg"), "rb").read()
     for name, ctype in [("photo.jfif", "image/jpeg"), ("scan.img", "application/octet-stream"), ("IMG_0001", "")]:
-        r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+        r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb", "mode": "personal"},
                         files=[("files", (name, data, ctype))], follow_redirects=False)
         assert r.status_code == 303, name
-    r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb"},
+    r = client.post("/order", data={"email": "odd@x.org", "rights": "yes", "code": "ueb2", "math_code": "ueb", "mode": "personal"},
                     files=[("files", ("notes.txt", b"hello", "text/plain"))], follow_redirects=False)
     assert r.status_code == 400
 
@@ -1100,7 +1102,7 @@ def test_files_are_kept_when_another_field_needs_fixing(site):
     r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], email="oops")
     assert r.status_code == 400 and "We kept your file: pythag_scan.jpg (1 page)" in r.text
     held = re.search(r'name="draft" value="([^"]+)"', r.text).group(1)
-    r = client.post("/order", data={"email": "teacher@school.org", "rights": "yes", "code": "ueb2", "math_code": "ueb",
+    r = client.post("/order", data={"email": "teacher@school.org", "rights": "yes", "code": "ueb2", "math_code": "ueb", "mode": "personal",
                                     "draft": held}, headers=origin, follow_redirects=False)
     assert r.status_code == 303
     oid, t = ids(r)
@@ -1884,3 +1886,29 @@ def test_order_form_asks_for_paper(site):
     c, *_ = site
     r = c.get("/start")
     assert 'name="paper"' in r.text and "11.5 by 11" in r.text
+
+
+
+def test_order_type_is_asked_and_school_work_needs_a_purpose(site):
+    """The customer says whether a picture is personal or for school or work (the site never guesses: that
+    would mean sending it to the AI twice). School or work needs a purpose; personal doesn't."""
+    client, jobs, calls, db = site
+    html = client.get("/start").text
+    assert 'name="mode"' in html and "checked" not in html.split('id="mode"')[1].split("</fieldset>")[0]
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], purpose="", mode="professional")
+    assert r.status_code == 400 and "what the reader needs" in r.text
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], purpose="", mode="unknown")
+    assert r.status_code == 400 and "personal picture or for school or work" in r.text
+    r = upload(client, [os.path.join(FIX, "pythag_scan.jpg")], purpose="", mode="personal", subjects="Mila and Minnie")
+    assert r.status_code == 303
+    oid = r.headers["location"].split("/o/")[1].split("?")[0]
+    o = db.one("SELECT mode, subjects FROM orders WHERE id=?", oid)
+    assert o["mode"] == "personal" and o["subjects"] == "Mila and Minnie"
+
+
+def test_personal_pictures_get_their_own_instructions_and_fill_the_page():
+    from app import prompt as P, ai
+    assert "<personal_picture>" in P.build_system(["photo"], personal=True)
+    assert "<personal_picture>" not in P.build_system(["photo"])
+    t = ai.request_text(1000, 800, "", personal=True, subjects="Mila")
+    assert "personal picture" in t and "Mila" in t

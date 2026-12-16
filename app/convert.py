@@ -1391,8 +1391,11 @@ def build_pdf(scene, pdf_path, code="ueb2", math_code="ueb", paper="letter"):
                 k += 1
         k += 1
     figs = [it for it in items if it["type"] == "figure" and it.get("shapes")]
-    if len(figs) == 1:
-        figs[0]["_solo"] = True
+    if len(figs) == 1 or scene.get("_personal"):
+        # one figure, or a personal picture (a photo to enjoy): the drawing fills the page, so arms, hands and
+        # paws can be felt and not just heads
+        for f in figs if scene.get("_personal") else figs[:1]:
+            f["_solo"] = True
     # Figures that are the same size in print (two hundred blocks to compare, the layers of a cube structure,
     # answer-choice diagrams) are drawn at the same size, the larger of their sizes.
     sizes = []
