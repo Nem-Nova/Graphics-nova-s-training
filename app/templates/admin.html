@@ -6,12 +6,20 @@
 {% include "_admin_nav.html" %}
 
 <h2 id="launch">Ready for real customers: {{ 'yes' if launch.ready else 'not yet' }}</h2>
-<ul>{% for name, ok, text in launch['items'] %}<li>{{ name }}: {{ text }}{{ '' if ok else ' (needs attention)' }}</li>{% endfor %}</ul>
+<ul>{% for name, ok, text in launch['items'] %}<li>{{ name }}: {{ text }}{{ '' if ok else ' (needs attention)' }}</li>{% endfor %}
+{% if launch.deploy %}<li>Last site update: {{ launch.deploy.result }}, {{ launch.deploy.when|datefmt }}{% if launch.deploy.result != 'live' %} (the site kept the previous version){% endif %}</li>{% endif %}</ul>
 {% if launch['items'][1][1] == false %}
 <form method="post" action="/admin/settings/test-mode">
   <div class="choice"><input type="checkbox" id="test-off" name="confirm" value="1">
     <label for="test-off">Turn test mode off. The test key will stop skipping payment. This can't be undone from here.</label></div>
   <button type="submit">Turn test mode off</button>
+</form>
+{% endif %}
+{% if launch['items'][2][1] == false %}
+<form method="post" action="/admin/settings/test-inbox">
+  <div class="choice"><input type="checkbox" id="inbox-off" name="confirm" value="1">
+    <label for="inbox-off">Send emails to the test address normally.</label></div>
+  <button type="submit">Stop skipping test emails</button>
 </form>
 {% endif %}
 

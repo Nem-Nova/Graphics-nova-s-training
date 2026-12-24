@@ -135,18 +135,19 @@ def launch_state() -> dict:
     from app.main import test_key_hash
     st = backup.status()
     items = [
-        ("PayPal", config.PAYPAL_ENV == "live",
-         "live: real payments" if config.PAYPAL_ENV == "live" else "sandbox: test payments only"),
+        ("PayPal", paypal.mode() == "live",
+         "live: real payments" if paypal.mode() == "live" else "sandbox: test payments only (PayPal page)"),
         ("Test mode", not test_key_hash(),
          "off" if not test_key_hash() else "on: orders made with the test key download without paying"),
-        ("Test inbox", not config.TEST_EMAIL,
-         "none set" if not config.TEST_EMAIL else f"emails to {config.TEST_EMAIL} are not sent"),
+        ("Test inbox", not mailer.test_inbox(),
+         "none set" if not mailer.test_inbox() else f"emails to {mailer.test_inbox()} are not sent"),
         ("Gemini key", bool(settings.get("gemini_key")), "saved" if settings.get("gemini_key") else "not saved"),
         ("Nightly backup", st["health"] == "ok", st["health"]),
         ("Off-site backup copy", st["offsite_ready"] and st["health"] == "ok",
          "set up" if st["offsite_ready"] else "not set up yet (Backups page)"),
     ]
-    return {"items": items, "ready": all(ok for _, ok, _ in items)}
+    dep = backup.deploy_status()
+    return {"items": items, "ready": all(ok for _, ok, _ in items), "deploy": dep}
 
 
 @router.post("/settings/test-mode")
@@ -1168,6 +1169,56 @@ async def gemini_save(request: Request):
         admin_log("settings", "", "Gemini key removed")
         return back("/admin/gemini", "Key removed.")
     return back("/admin/gemini", err="Choose what to do.")
+
+
+# ------------------------------------------------------------------ PayPal keys
+@router.get("/paypal", response_class=HTMLResponse)
+def paypal_page(request: Request, msg: str = "", err: str = ""):
+    live = settings.get("paypal_live") or {}
+    return page(request, "admin_paypal.html", msg=msg, err=err, mode=paypal.mode(),
+                live_saved=bool(live.get("client_id")), live_tail=(live.get("client_id") or "")[-4:])
+
+
+@router.post("/paypal")
+async def paypal_save(request: Request):
+    form = await request.form()
+    action = form.get("action", "")
+    if action == "save":
+        cid, sec = (form.get("client_id") or "").strip(), (form.get("secret") or "").strip()
+        if len(cid) < 20 or len(sec) < 20 or any(c.isspace() for c in cid + sec):
+            return back("/admin/paypal", err="Paste both the Client ID and the Secret from your PayPal live app.")
+        problem = paypal.check(cid, sec, "live")
+        if problem:
+            return back("/admin/paypal", err=problem)
+        settings.set("paypal_live", {"client_id": cid, "secret": sec})
+        admin_log("settings", "", "PayPal live keys saved")
+        return back("/admin/paypal", "PayPal accepted the live keys, and they're saved. Payments are still in "
+                                     "test mode until you switch to live below.")
+    if action == "live":
+        if not form.get("confirm"):
+            return back("/admin/paypal", err="Tick the box to confirm switching to real payments.")
+        live = settings.get("paypal_live") or {}
+        if not live.get("client_id"):
+            return back("/admin/paypal", err="Save the live keys first.")
+        settings.set("paypal_mode", "live")
+        paypal.forget_token()
+        admin_log("settings", "", "PayPal switched to live")
+        return back("/admin/paypal", "PayPal is now live. Customers pay with real money.")
+    if action == "sandbox":
+        settings.set("paypal_mode", "sandbox")
+        paypal.forget_token()
+        admin_log("settings", "", "PayPal switched back to sandbox")
+        return back("/admin/paypal", "PayPal is back on test payments (sandbox).")
+    return back("/admin/paypal", err="Choose what to do.")
+
+
+@router.post("/settings/test-inbox")
+def test_inbox_off(confirm: str = Form("")):
+    if not confirm:
+        return back("/admin#launch", err="Tick the box to confirm.")
+    settings.set("test_inbox_off", True)
+    admin_log("settings", "", "test inbox turned off")
+    return back("/admin#launch", "Emails to the test address are sent normally now.")
 
 
 # ------------------------------------------------------------------ phone alerts (Pushover)

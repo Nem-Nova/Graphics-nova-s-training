@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Admin: PayPal{% endblock %}
+{% block main %}
+<h1>PayPal</h1>
+{% include "_admin_nav.html" %}
+<p>Payments are now <strong>{{ 'live: customers pay real money' if mode == 'live' else 'in test mode (sandbox): no real money moves' }}</strong>.</p>
+
+<h2>Live keys</h2>
+<p>Live keys are {{ 'saved, Client ID ending in ' ~ live_tail if live_saved else 'not saved yet' }}.
+To get them: sign in at developer.paypal.com with the business PayPal account, open Apps and Credentials,
+choose Live at the top, create an app (any name, such as Nova's Training graphics), and copy its Client ID and Secret.
+The site checks them with PayPal before saving.</p>
+<form method="post" action="/admin/paypal" autocomplete="off">
+  <input type="hidden" name="action" value="save">
+  <label for="pp-id">Live Client ID</label>
+  <input type="text" id="pp-id" name="client_id" maxlength="200" autocomplete="off">
+  <label for="pp-secret">Live Secret</label>
+  <input type="password" id="pp-secret" name="secret" maxlength="200" autocomplete="off">
+  <button type="submit">Check and save live keys</button>
+</form>
+
+{% if mode != 'live' and live_saved %}
+<h2>Switch to real payments</h2>
+<form method="post" action="/admin/paypal">
+  <input type="hidden" name="action" value="live">
+  <div class="choice"><input type="checkbox" id="pp-live" name="confirm" value="1">
+    <label for="pp-live">Customers will pay real money from now on.</label></div>
+  <button type="submit">Switch to live payments</button>
+</form>
+{% elif mode == 'live' %}
+<h2>Back to test payments</h2>
+<form method="post" action="/admin/paypal">
+  <input type="hidden" name="action" value="sandbox">
+  <button type="submit" class="danger">Switch back to sandbox</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -6,7 +6,9 @@ Nem is blind and uses NVDA. He does not want to run command-line steps himself: 
 
 ## What it is
 
-A paid service of Nova's Training (Nem Novakovic). Customers upload a worksheet, photo or PDF; Claude reads it;
+A paid service of Nova's Training (Nem Novakovic). Customers upload a worksheet, photo or PDF; an AI reads it
+(Google Gemini by default, Anthropic Claude as the alternative; the admin chooses on the overview page and saves
+the Gemini key on /admin/gemini);
 the app redraws it as a tactile graphic with UEB or Nemeth braille labels and returns a print-ready PDF for swell
 paper or an embosser. Free proof first, then pay with PayPal or a page pack. Pricing: $6 first page, $4 each
 additional page, 10-page pack $40, 25-page pack $90 (app/config.py).
@@ -28,15 +30,37 @@ additional page, 10-page pack $40, 25-page pack $90 (app/config.py).
   page, uploaded pages, all output files, payments, Convert again. Failure alert emails link straight there.
 - Partly converted orders: if any page is skipped, the customer must choose "continue without those pages"
   or "cancel" before payment is allowed (orders.skipped, orders.partial_ok).
-- Health: https://graphics.novastraining.com/healthz (email relay status, emails waiting).
+- Health: https://graphics.novastraining.com/healthz answers 503 (with "problems") when the database, converter,
+  AI service, disk or backups need attention. Point an uptime monitor at it.
+- Live PayPal keys, test mode and the test inbox are switched on the admin pages (/admin/paypal, overview
+  "Ready for real customers"). Keys saved there win over the env file.
 
 ## How updates go live
 
-Push to `main`. Every 5 minutes `nova-graphics-update.timer` runs `deploy/update.sh`: fetch, install requirements,
-run `pytest`; if tests fail or the site doesn't answer, it rolls back. Log: `/var/log/nova-graphics-update.log`,
-failing test output: `/tmp/nova-graphics-tests.log`. Always run `python -m pytest -q` before pushing.
-The update waits (up to 30 minutes) while an order is converting, so a restart never pays for an AI reading
-twice. After each update it writes `VERSION`; https://graphics.novastraining.com/healthz shows the live commit.
+Push to `main`. Every 5 minutes `nova-graphics-update.timer` runs the fixed copy of `deploy/update.sh` in
+`/usr/local/sbin/nova-graphics-update` (re-install it with `sudo bash deploy/upgrade-2027.sh` after changing
+update.sh). It checks the new commit out in a separate worktree (`/opt/nova-graphics/.stage`) with its own venv
+and runs the full test suite there, so untested code is never live. If tests pass it backs up the database
+(`DATA_DIR/backups/pre-update-*.db`, last 3), waits for no conversion to be running, switches the live folder,
+restarts and checks /healthz (database and converter). A failed test run or a failed health check is recorded in
+`DATA_DIR/deploy-status.json`, shown on the admin overview and sent as one phone alert; the live site keeps the
+previous version. Log: `/var/log/nova-graphics-update.log` (rotated weekly), failing test output:
+`/tmp/nova-graphics-tests.log`. Always run `python -m pytest -q` before pushing. Do not use `sudo bash
+deploy/update.sh` by hand: it would run repo code as root.
+
+## Backups and restore
+
+- Every night the site makes `DATA_DIR/backups/nova-graphics-<time>.tar.gz` (database via SQLite's backup API,
+  checked with integrity_check, plus settings.json and admin_auth.json), keeps 14, and if off-site storage is
+  set on /admin/backups also uploads an encrypted copy (`.enc`) to that S3-compatible bucket. The admin page can
+  back up now and download the newest file. /healthz reports "late" after 36 hours without a backup.
+- Uploaded pictures and output files are not backed up (they are deleted on a schedule anyway).
+- Restore: `sudo bash /opt/nova-graphics/deploy/restore.sh <file.tar.gz>` or, for an off-site copy,
+  `sudo bash /opt/nova-graphics/deploy/restore.sh <file.tar.gz.enc> <encryption key from /admin/backups>`.
+  It stops the site, moves the current data aside (never deletes it), restores, checks integrity, restarts.
+- Rebuilding the whole server: new Linode, then `deploy/setup.sh` (see README), restore the newest backup,
+  re-enter secrets with set-secret.sh, run `deploy/upgrade-2027.sh`. Linode Backups (Linode's own snapshots)
+  are a second layer and are switched on in the Linode web page.
 
 ## How it works (code map)
 
@@ -95,12 +119,14 @@ twice. After each update it writes `VERSION`; https://graphics.novastraining.com
 
 ## Going live checklist
 
-1. Live PayPal app (developer.paypal.com, Live tab, business account) and set PAYPAL_CLIENT_ID, PAYPAL_SECRET,
-   PAYPAL_ENV=live with set-secret.sh.
-2. Remove TEST_EMAIL from `/etc/nova-graphics.env` and restart.
-3. One real $6 order, then refund it in PayPal.
-4. Add the page to the novastraining.com menu and Services page; submit to Google Search Console.
-
+The admin overview's "Ready for real customers" list must say yes on every line.
+1. Live PayPal app (developer.paypal.com, Apps and Credentials, Live tab, business account); paste its Client ID
+   and Secret on /admin/paypal, then switch to live there.
+2. Turn test mode off and stop skipping the test inbox on the admin overview.
+3. Gemini key on a Google project with billing on (paid tier); budget alert in Google Cloud Billing.
+4. Off-site backups set on /admin/backups; encryption key saved in Nem's password manager.
+5. One real $6 order, then refund it from the admin order page.
+6. Add the page to the novastraining.com menu and Services page; submit to Google Search Console.
 
 ## Security (December 2026)
 - **Updates no longer run as root.** The 5-minute updater is a fixed copy at `/usr/local/sbin/nova-graphics-update`.

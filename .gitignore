@@ -8,3 +8,4 @@ mathcat-cli/Rules/
 .pytest_cache/
 VERSION
 app/static/_diag.txt
+.stage/

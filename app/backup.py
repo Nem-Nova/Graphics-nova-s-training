@@ -117,9 +117,33 @@ def status() -> dict:
             "endpoint": (settings.get("backup_s3") or {}).get("endpoint", "")}
 
 
+def deploy_status() -> dict:
+    try:
+        return json.load(open(os.path.join(config.DATA_DIR, "deploy-status.json")))
+    except (OSError, ValueError):
+        return {}
+
+
+def check_deploy():
+    """Tell the owner once when an update was held back (tests failed) or rolled back."""
+    st = deploy_status()
+    if st and st.get("result") != "live" and not st.get("alerted"):
+        _alert(f"A site update ({(st.get('commit') or '')[:7]}) was not put live: {st.get('result')}. "
+               "The site keeps running the previous version. Ask Claude Code to look at the update log.")
+        st["alerted"] = True
+        try:
+            json.dump(st, open(os.path.join(config.DATA_DIR, "deploy-status.json"), "w"))
+        except OSError:
+            pass
+
+
 def _loop():
     time.sleep(120)                          # let the site finish starting
     while True:
+        try:
+            check_deploy()
+        except Exception:
+            log.exception("deploy check")
         try:
             last = (settings.get("backup_last") or {}).get("at") or 0
             hour = int(time.strftime("%H"))

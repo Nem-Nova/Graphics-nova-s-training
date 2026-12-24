@@ -83,9 +83,15 @@ def send(to: str, subject: str, body: str, reply_to: str = "") -> bool:
     to = (to or "").strip()
     if not EMAIL_OK.match(to):
         return False
-    if config.TEST_EMAIL and to.lower() == config.TEST_EMAIL:
+    if test_inbox() and to.lower() == test_inbox():
         return False                          # owner test address: no real mail
     to_addr = None if to.lower() == config.INFO_EMAIL.lower() else to
     db.run("INSERT INTO outbox(created, to_addr, subject, body, reply_to) VALUES(?,?,?,?,?)",
            time.time(), to_addr, subject[:200], body[:8000], (reply_to or "")[:200])
     return True
+
+
+def test_inbox() -> str:
+    """The test address whose emails are not sent, unless turned off on the admin page."""
+    from app import settings
+    return "" if settings.get("test_inbox_off") else config.TEST_EMAIL

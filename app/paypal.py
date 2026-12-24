@@ -5,8 +5,41 @@ from app import config
 _token = {"value": None, "exp": 0}
 
 
-def base():
-    return "https://api-m.paypal.com" if config.PAYPAL_ENV == "live" else "https://api-m.sandbox.paypal.com"
+def creds() -> tuple[str, str, str]:
+    """(mode, client id, secret). Live keys saved on the admin PayPal page win over the server's env file."""
+    from app import settings
+    live = settings.get("paypal_live") or {}
+    if settings.get("paypal_mode") == "live" and live.get("client_id") and live.get("secret"):
+        return "live", live["client_id"], live["secret"]
+    return config.PAYPAL_ENV, config.PAYPAL_CLIENT_ID, config.PAYPAL_SECRET
+
+
+def mode() -> str:
+    return creds()[0]
+
+
+def base(env: str | None = None):
+    return "https://api-m.paypal.com" if (env or mode()) == "live" else "https://api-m.sandbox.paypal.com"
+
+
+def check(client_id: str, secret: str, env: str) -> str:
+    """'' if PayPal accepts these app credentials, else a plain explanation."""
+    try:
+        with _client() as c:
+            r = c.post(base(env) + "/v1/oauth2/token", data={"grant_type": "client_credentials"},
+                       auth=(client_id, secret))
+    except Exception:
+        return "Couldn't reach PayPal just now. Try again in a minute."
+    if r.status_code == 200:
+        return ""
+    if r.status_code == 401:
+        return ("PayPal didn't accept that Client ID and Secret" +
+                (" for live payments. Make sure you copied them from the Live tab, not Sandbox." if env == "live" else "."))
+    return f"PayPal answered with an error ({r.status_code}). Try again in a minute."
+
+
+def forget_token():
+    _token.update(value=None, exp=0)
 
 
 def _client():
@@ -18,7 +51,7 @@ def token():
         return _token["value"]
     with _client() as c:
         r = c.post(base() + "/v1/oauth2/token", data={"grant_type": "client_credentials"},
-                   auth=(config.PAYPAL_CLIENT_ID, config.PAYPAL_SECRET))
+                   auth=creds()[1:])
         r.raise_for_status()
         j = r.json()
     _token.update(value=j["access_token"], exp=time.time() + j.get("expires_in", 3000))
