@@ -278,3 +278,12 @@ input[type=file] { padding:1rem; border-style:dashed; background:var(--light); c
 /* Inner pages: one main call to action in the header. */
 body.inner .header-cta { background:#fff; color:var(--blue); border:2px solid var(--blue); }
 body.inner .header-cta:hover { background:var(--light); }
+
+/* Order page: progress steps and larger proof previews. */
+.order-ref { color:var(--text); margin-top:-.5rem; }
+ol.progress { list-style:none; display:flex; flex-wrap:wrap; gap:.5rem 1.5rem; padding:0; margin:1rem 0 1.5rem; counter-reset:prog; }
+ol.progress li { counter-increment:prog; color:var(--text); }
+ol.progress li::before { content:counter(prog) ". "; font-weight:700; }
+ol.progress li[aria-current="step"] { color:var(--ink); font-weight:700; border-bottom:3px solid var(--blue); }
+.previews a { display:inline-flex; flex-direction:column; gap:.3rem; text-decoration:none; }
+.previews a .small { text-decoration:underline; font-size:.9rem; }

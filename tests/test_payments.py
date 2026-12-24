@@ -203,3 +203,15 @@ def test_validate_keeps_printed_flag():
         {"kind": "line", "points": [[10, 10], [200, 200]]}], "labels": [
         {"segments": [{"text": "x"}], "anchor": [50, 50], "printed": False}]}]}, 400, 400)
     assert sc["items"][0]["labels"][0]["printed"] is False
+
+
+def test_sweep_captures_approved_payment_when_customer_never_returned(site, monkeypatch):
+    client, jobs, calls, db = site
+    from app import main, paypal
+    oid, t = _proof(client, jobs)
+    pid = _checkout(client, oid, t)
+    db.run("UPDATE payments SET created=created-3600 WHERE paypal_order_id=?", pid)
+    monkeypatch.setattr(paypal, "order_status", lambda p: "APPROVED")
+    assert main.sweep_paypal() == 1
+    assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "paid"
+    assert main.sweep_paypal() == 0

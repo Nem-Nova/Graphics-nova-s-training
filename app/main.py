@@ -876,8 +876,12 @@ def pay_paypal(oid: str, t: str = ""):
     if total <= 0:                                   # a discount code covers it all
         return RedirectResponse(f"/o/{oid}?t={t}#pay", status_code=303)
     ret = f"{config.PUBLIC_URL}/o/{oid}/paypal-return?t={t}"
-    pid, url = paypal.create_order(total, f"Tactile graphics order {oid} ({o['workable_pages']} page(s))",
-                                   f"order:{oid}", ret, f"{config.PUBLIC_URL}/o/{oid}?t={t}&msg=cancelled")
+    try:
+        pid, url = paypal.create_order(total, f"Tactile graphics order {oid} ({o['workable_pages']} page(s))",
+                                       f"order:{oid}", ret, f"{config.PUBLIC_URL}/o/{oid}?t={t}&msg=cancelled")
+    except Exception:
+        log.warning("PayPal checkout failed for %s", oid, exc_info=True)
+        return RedirectResponse(f"/o/{oid}?t={t}&msg=paypal_down#pay", status_code=303)
     db.run("INSERT OR REPLACE INTO payments(paypal_order_id, kind, ref, amount_cents, status, created) VALUES(?,?,?,?,?,?)",
            pid, "order", oid, total, "created", time.time())
     db.update_order(oid, paypal_order_id=pid)
@@ -900,47 +904,77 @@ def _capture_checked(pid: str, kind: str, ref: str):
 @app.get("/o/{oid}/paypal-return")
 def paypal_return(oid: str, t: str = "", token: str = ""):
     get_order(oid, t)
+    msg = finish_paypal(oid, token)
+    if msg == "already":
+        return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+    return RedirectResponse(f"/o/{oid}?t={t}&msg={msg}" + ("#pay" if msg in ("price_changed", "discount_bad") else ""),
+                            status_code=303)
+
+
+def finish_paypal(oid: str, token: str) -> str:
+    """Capture an approved PayPal checkout for an order and mark it paid. Used by the customer's return from
+    PayPal and by the sweep that catches customers who approved but closed the tab. Returns a message code:
+    paid, already, payment_failed, price_changed or discount_bad."""
     with order_lock(oid):
-        o = get_order(oid, t)
+        o = db.one("SELECT * FROM orders WHERE id=?", oid)
+        if not o:
+            return "payment_failed"
         if o["status"] == "paid":
-            return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+            return "already"
         if o["status"] != "proof" or not token or token != o["paypal_order_id"]:
-            return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+            return "payment_failed"
         pay = db.one("SELECT * FROM payments WHERE paypal_order_id=?", token)
         if not pay or pay["amount_cents"] != discounts.final_cents(o):
             # the order changed after the customer left for PayPal (a revision, or a code added or removed):
             # don't take the old amount; they pay again at today's price
             db.update_order(oid, paypal_order_id=None)
-            return RedirectResponse(f"/o/{oid}?t={t}&msg=price_changed#pay", status_code=303)
+            return "price_changed"
         off = max(0, (o.get("price_cents") or 0) - pay["amount_cents"])
         code = o.get("discount_code") or ""
         if off and not discounts.take_use(code):      # the code ran out while this customer was at PayPal
             db.update_order(oid, paypal_order_id=None)
-            return RedirectResponse(f"/o/{oid}?t={t}&msg=discount_bad#pay", status_code=303)
+            return "discount_bad"
         try:
             ok = _capture_checked(token, "order", oid)
-        except HTTPException:
-            if off:
-                discounts.give_back(code)
-            raise
         except Exception:
             if off:
                 discounts.give_back(code)
             log.warning("PayPal capture error for %s:\n%s", oid, traceback.format_exc())
-            return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+            return "payment_failed"
         if not ok and off:
             discounts.give_back(code)
         if ok and db.update_order_if(oid, "proof", status="paid", paid_via="paypal", paid_at=time.time()):
             discounts.mark_used(oid, off=off, count=False)
             _paid_mail(oid)
-            return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
+            return "paid"
         if ok:          # money was taken but the order had moved on: never lose it silently
             notify.send("failed", f"Order {oid}: a PayPal payment was captured but the order was no longer a proof. "
                         "Check it and refund or mark paid.", url=notify.order_url(oid), test_order=bool(o.get("test")))
         else:
             notify.send("failed", f"Order {oid}: PayPal capture failed or the amount didn't match. Check PayPal.",
                         url=notify.order_url(oid), test_order=bool(o.get("test")))
-        return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+        return "payment_failed"
+
+
+def sweep_paypal(now: float | None = None) -> int:
+    """Customers who approved a payment on PayPal but never came back (closed the tab, lost signal): capture it
+    for them, so they get their files and PayPal doesn't leave the approval hanging. Runs from the hourly job."""
+    now = now or time.time()
+    done = 0
+    for pay in db.all_("SELECT p.paypal_order_id, p.ref FROM payments p JOIN orders o ON o.id=p.ref "
+                       "WHERE p.kind='order' AND p.status='created' AND o.status='proof' "
+                       "AND o.paypal_order_id=p.paypal_order_id AND p.created BETWEEN ? AND ?",
+                       now - 72 * 3600, now - 15 * 60):
+        try:
+            if paypal.order_status(pay["paypal_order_id"]) != "APPROVED":
+                continue
+        except Exception:
+            log.warning("PayPal status check failed for %s", pay["ref"], exc_info=True)
+            continue
+        if finish_paypal(pay["ref"], pay["paypal_order_id"]) == "paid":
+            done += 1
+            admin_log("order", pay["ref"], "PayPal payment captured by the hourly check (customer didn't return)")
+    return done
 
 
 @app.post("/o/{oid}/discount")
@@ -1102,8 +1136,13 @@ def buy_pack(request: Request, pack: str = Form(""), email: str = Form("")):
     db.run("INSERT INTO packs(code, email, pages_total, pages_left, created, source, status) VALUES(?,?,?,?,?,?,?)",
            code, email.strip(), p["pages"], p["pages"], time.time(), "paypal", "pending")
     ret = f"{config.PUBLIC_URL}/packs/return?code={code}"
-    pid, url = paypal.create_order(p["cents"], f"Nova's Training tactile graphics {p['name']}", f"pack:{code}",
-                                   ret, f"{config.PUBLIC_URL}/packs?msg=cancelled")
+    try:
+        pid, url = paypal.create_order(p["cents"], f"Nova's Training tactile graphics {p['name']}", f"pack:{code}",
+                                       ret, f"{config.PUBLIC_URL}/packs?msg=cancelled")
+    except Exception:
+        log.warning("PayPal checkout failed for a pack", exc_info=True)
+        db.run("DELETE FROM packs WHERE code=? AND status='pending'", code)
+        return RedirectResponse("/packs?msg=payment_failed", status_code=303)
     db.run("INSERT INTO payments(paypal_order_id, kind, ref, amount_cents, status, created) VALUES(?,?,?,?,?,?)",
            pid, "pack", code, p["cents"], "created", time.time())
     db.run("UPDATE packs SET paypal_order_id=? WHERE code=?", pid, code)

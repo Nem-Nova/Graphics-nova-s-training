@@ -97,6 +97,14 @@ def capture(paypal_order_id: str):
     return done, amount, custom or pu.get("custom_id"), j
 
 
+def order_status(paypal_order_id: str) -> str:
+    """CREATED, APPROVED, COMPLETED, VOIDED... as PayPal reports it."""
+    with _client() as c:
+        r = c.get(base() + f"/v2/checkout/orders/{paypal_order_id}", headers={"Authorization": f"Bearer {token()}"})
+        r.raise_for_status()
+        return r.json().get("status", "")
+
+
 def capture_id(raw: dict) -> str:
     """The capture's ID inside a captured order (needed later for refunds)."""
     try:

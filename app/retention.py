@@ -162,6 +162,13 @@ def _loop():
         except Exception:
             logging.exception("reminder run failed")
         try:
+            from app.main import sweep_paypal
+            n = sweep_paypal()
+            if n:
+                logging.info("captured %s abandoned PayPal payment(s)", n)
+        except Exception:
+            logging.exception("PayPal sweep failed")
+        try:
             r = run_once()
             if any(r.values()):
                 logging.info("retention: %s", r)

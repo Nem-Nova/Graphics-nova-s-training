@@ -1506,7 +1506,7 @@ def _embosser_layout(scene_json, pdf_path, code, math_code):
             logging.getLogger(__name__).warning("11x11 embosser layout failed: %s", r.stderr[-2000:])
 
 
-def previews(pdf_path, out_dir, dpi=60):
+def previews(pdf_path, out_dir, dpi=100):
     os.makedirs(out_dir, exist_ok=True)
     subprocess.run(["pdftoppm", "-r", str(dpi), "-png", pdf_path, os.path.join(out_dir, "page")], check=True)
     names = sorted(f for f in os.listdir(out_dir) if f.startswith("page") and f.endswith(".png"))
