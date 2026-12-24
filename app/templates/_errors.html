@@ -1,6 +1,11 @@
 {% if errors %}
+{% set first_input = {'mode': 'mode-personal', 'paper': 'paper-letter', 'delivery': 'delivery-digital'} %}
+{% set order = ['files', 'mode', 'purpose', 'subjects', 'code', 'math_code', 'paper', 'email', 'name', 'rights', 'pack', 'pack_code'] %}
 <div class="error-summary" role="alert" tabindex="-1" id="error-summary">
   <h2>Please fix {{ errors|length }} thing{{ "s" if errors|length > 1 }} before continuing</h2>
-  <ul>{% for field, text in errors %}<li><a href="#{{ field }}">{{ text }}</a></li>{% endfor %}</ul>
+  <ul>
+  {%- for f in order + (errors|map(attribute='0')|reject('in', order)|list) %}{% for field, text in errors if field == f %}
+    <li><a href="#{{ first_input.get(field, field) }}">{{ text }}</a></li>{% endfor %}{% endfor %}
+  </ul>
 </div>
 {% endif %}

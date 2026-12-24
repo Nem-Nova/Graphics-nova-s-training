@@ -129,6 +129,98 @@ def set_model(model: str = Form("")):
     return back("/admin#model", "New pages will be made with " + ai.MODELS[model] + ".")
 
 
+def launch_state() -> dict:
+    """Everything that must be right before taking real money, for the top of the admin page."""
+    from app import backup
+    from app.main import test_key_hash
+    st = backup.status()
+    items = [
+        ("PayPal", config.PAYPAL_ENV == "live",
+         "live: real payments" if config.PAYPAL_ENV == "live" else "sandbox: test payments only"),
+        ("Test mode", not test_key_hash(),
+         "off" if not test_key_hash() else "on: orders made with the test key download without paying"),
+        ("Test inbox", not config.TEST_EMAIL,
+         "none set" if not config.TEST_EMAIL else f"emails to {config.TEST_EMAIL} are not sent"),
+        ("Gemini key", bool(settings.get("gemini_key")), "saved" if settings.get("gemini_key") else "not saved"),
+        ("Nightly backup", st["health"] == "ok", st["health"]),
+        ("Off-site backup copy", st["offsite_ready"] and st["health"] == "ok",
+         "set up" if st["offsite_ready"] else "not set up yet (Backups page)"),
+    ]
+    return {"items": items, "ready": all(ok for _, ok, _ in items)}
+
+
+@router.post("/settings/test-mode")
+def test_mode_off(confirm: str = Form("")):
+    if not confirm:
+        return back("/admin#launch", err="Tick the box to confirm turning test mode off.")
+    settings.set("test_key_hash", "")
+    admin_log("settings", "", "test mode turned off")
+    msg = "Test mode is off. The test key no longer skips payment."
+    if config.TEST_KEY_HASH:
+        msg += " (The server's settings file still sets a test key; Claude Code on the server must clear it.)"
+    return back("/admin#launch", msg)
+
+
+# ------------------------------------------------------------------ backups
+@router.get("/backups", response_class=HTMLResponse)
+def backups_page(request: Request, msg: str = "", err: str = ""):
+    from app import backup
+    st = backup.status()
+    key = settings.get("backup_enc_key") or ""
+    return page(request, "admin_backups.html", msg=msg, err=err, st=st, enc_key=key,
+                s3=settings.get("backup_s3") or {})
+
+
+@router.post("/backups/run")
+def backups_run():
+    from app import backup
+    r = backup.run("by hand")
+    admin_log("backup", "", "backup made by hand" if r.get("ok") else "backup failed: " + r.get("error", ""))
+    if not r.get("ok"):
+        return back("/admin/backups", err="The backup failed: " + r.get("error", ""))
+    off = r.get("offsite")
+    extra = "" if off is None else (" Copied off the server." if off.get("ok") else
+                                    " But the off-site copy failed: " + off.get("error", ""))
+    return back("/admin/backups", f"Backup made ({r['bytes'] // 1024} KB).{extra}")
+
+
+@router.get("/backups/latest")
+def backups_latest():
+    from app import backup
+    p = backup.latest_path()
+    if not p:
+        raise HTTPException(404, "No backup has been made yet.")
+    admin_log("backup", "", "latest backup downloaded")
+    return FileResponse(p, media_type="application/gzip", filename=os.path.basename(p))
+
+
+@router.post("/backups/offsite")
+def backups_offsite(endpoint: str = Form(""), bucket: str = Form(""), region: str = Form(""),
+                    key_id: str = Form(""), secret: str = Form(""), remove: str = Form("")):
+    from app import backup
+    if remove:
+        settings.set("backup_s3", {})
+        admin_log("backup", "", "off-site storage removed")
+        return back("/admin/backups", "Off-site storage removed. Backups stay on the server only.")
+    old = settings.get("backup_s3") or {}
+    new = {"endpoint": endpoint.strip() or old.get("endpoint", ""), "bucket": bucket.strip() or old.get("bucket", ""),
+           "region": region.strip(), "key_id": key_id.strip() or old.get("key_id", ""),
+           "secret": secret.strip() or old.get("secret", "")}
+    if not all(new[k] for k in ("endpoint", "bucket", "key_id", "secret")):
+        return back("/admin/backups", err="Fill in the storage address, bucket name, access key and secret key.")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", new["bucket"]):
+        return back("/admin/backups", err="That bucket name doesn't look right (lowercase letters, numbers, dashes).")
+    settings.set("backup_s3", new)
+    backup.encryption_key()
+    r = backup.run("off-site test")
+    off = (r or {}).get("offsite") or {}
+    admin_log("backup", "", "off-site storage saved, test " + ("worked" if off.get("ok") else "failed"))
+    if not off.get("ok"):
+        return back("/admin/backups", err="Saved, but the test upload failed: " + off.get("error", r.get("error", "")))
+    return back("/admin/backups", "Saved. A test backup was copied off the server. Now save the encryption key "
+                                  "below in your password manager.")
+
+
 @router.post("/settings/prompt-cache")
 def toggle_prompt_cache(on: str = Form("")):
     settings.set("prompt_cache", on == "1")
@@ -166,13 +258,17 @@ def refund_paypal(pay, amount: int | None, note: str) -> tuple[str, int]:
                                                 request_id=f"{pay['paypal_order_id']}-{pay.get('refunded_cents') or 0}-{amt}")
     except Exception as e:
         return f"Couldn't reach PayPal ({type(e).__name__}). Nothing was refunded; try again in a minute.", 0
+    if ok:      # counted once: a second click sends the same PayPal request id and must not be added again
+        cur = db.run("UPDATE payments SET refunded_cents = COALESCE(refunded_cents,0) + ? "
+                     "WHERE paypal_order_id=? AND COALESCE(refunded_cents,0)=?",
+                     amt, pay["paypal_order_id"], pay.get("refunded_cents") or 0)
+        if cur.rowcount != 1:
+            return "That refund has already been made and recorded.", 0
     db.run("INSERT INTO refunds(created, kind, ref, method, amount_cents, pages, paypal_refund_id, status, note) "
            "VALUES(?,?,?,?,?,?,?,?,?)", time.time(), pay["kind"], pay["ref"], "paypal", amt if ok else 0, None, rid,
            status, (note or detail or "")[:500])
     if not ok:
         return f"PayPal refused the refund: {status}. {detail}".strip(), 0
-    db.run("UPDATE payments SET refunded_cents = COALESCE(refunded_cents,0) + ? WHERE paypal_order_id=?",
-           amt, pay["paypal_order_id"])
     return "", amt
 
 
@@ -203,7 +299,7 @@ def overview(request: Request, msg: str = "", err: str = ""):
                              "AND visitor IS NOT NULL")["n"],
             "messages": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback'")["n"],
             "unread": db.one("SELECT COUNT(*) AS n FROM interest WHERE kind='mail_feedback' AND COALESCE(read,0)=0")["n"]}
-    return page(request, "admin.html", msg=msg, err=err, counts=counts, money=money,
+    return page(request, "admin.html", msg=msg, err=err, counts=counts, money=money, launch=launch_state(),
                 money30=money30, ai=ai, mail=mail, relay=mailer.relay_status(), cost_url=COST_URL, usage_url=USAGE_URL,
                 recent=db.all_("SELECT * FROM orders ORDER BY created DESC LIMIT 10"),
                 log=db.all_("SELECT * FROM admin_log ORDER BY created DESC LIMIT 15"),
@@ -747,8 +843,8 @@ def pack_action(code: str, action: str = Form(""), confirm: str = Form(""), amou
         admin_log("pack", code, "note saved")
         return back(url, "Note saved.")
     if action == "resend":
-        if not o["email"]:
-            return back(url, err="This order has no email address any more (its details were deleted).")
+        if not p.get("email"):
+            return back(url, err="This pack has no email address any more (its details were deleted).")
         mailer.send(p["email"], "Your Nova's Training page pack code", emails.pack(code, p["pages_left"]))
         admin_log("pack", code, "code emailed to customer")
         return back(url, "Pack code emailed to the customer.")

@@ -160,7 +160,7 @@ class Tracer:
         total = L.sum()
         if total < 20:
             return None
-        n = max(int(total / step), 4)
+        n = min(max(int(total / step), 4), 2500)   # cap: memory grows with samples x band; very long lines are coarser
         s = np.linspace(0, total, n)
         cum = np.concatenate([[0], np.cumsum(L)])
         idx = np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(L) - 1)

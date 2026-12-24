@@ -1,6 +1,8 @@
 """Small switches the admin can flip from the dashboard (stored in DATA_DIR/settings.json)."""
-import json, os
+import json, os, threading
 from app import config
+
+_lock = threading.Lock()
 
 DEFAULTS = {"prompt_cache": True, "alert_test_orders": False, "ai_model": "gemini-4-neon", "gemini_thinking": "high"}
 
@@ -17,14 +19,16 @@ def get(name):
 
 
 def set(name, value):
-    try:
-        data = json.load(open(_path()))
-    except (OSError, ValueError):
-        data = {}
-    data[name] = value
-    tmp = _path() + ".tmp"
-    json.dump(data, open(tmp, "w"))
-    os.replace(tmp, _path())
+    with _lock:
+        try:
+            data = json.load(open(_path()))
+        except (OSError, ValueError):
+            data = {}
+        data[name] = value
+        tmp = f"{_path()}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, _path())
     try:
         os.chmod(_path(), 0o600)        # holds the Pushover keys
     except OSError:

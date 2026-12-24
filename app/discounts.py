@@ -60,11 +60,26 @@ def describe(d) -> str:
     return f"{d['value']}% off" if d["kind"] == "percent" else f"${d['value']/100:,.2f} off"
 
 
-def mark_used(oid: str):
-    """Freeze the discount on the order and count one use (call when the order is paid)."""
+def take_use(code: str) -> bool:
+    """Count one use of a code, only if it still has uses left. True if counted."""
+    cur = db.run("UPDATE discounts SET uses = COALESCE(uses,0) + 1 WHERE code=? AND active=1 "
+                 "AND (expires IS NULL OR expires=0 OR expires>=?) "
+                 "AND (max_uses IS NULL OR max_uses=0 OR COALESCE(uses,0) < max_uses)", clean(code), time.time())
+    return cur.rowcount == 1
+
+
+def give_back(code: str):
+    db.run("UPDATE discounts SET uses = MAX(0, COALESCE(uses,0) - 1) WHERE code=?", clean(code))
+
+
+def mark_used(oid: str, off: int | None = None, count: bool = True):
+    """Freeze the discount on a paid order and count one use. `off` is the cents actually taken off at checkout
+    (a PayPal payment is fixed when the customer leaves for PayPal, so a later change to the code can't alter it)."""
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if not o or not o.get("discount_code"):
         return
-    off = order_discount(dict(o, status="proof"))
+    if off is None:
+        off = order_discount(dict(o, status="proof"))
     db.run("UPDATE orders SET discount_cents=? WHERE id=?", off, oid)
-    db.run("UPDATE discounts SET uses = COALESCE(uses,0) + 1 WHERE code=?", o["discount_code"])
+    if off > 0 and count:
+        db.run("UPDATE discounts SET uses = COALESCE(uses,0) + 1 WHERE code=?", o["discount_code"])

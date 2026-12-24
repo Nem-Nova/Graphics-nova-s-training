@@ -42,6 +42,22 @@ def not_workable(link):
             "You're welcome to try again, or reply and we'll take a look." + SIGN)
 
 
+def customer_failed(link):
+    return ("We had a technical problem converting your upload, so there's no proof yet. You have not been charged, "
+            "and we've been told about it.\n\n"
+            f"Your order page:\n{link}\n\n"
+            "We'll look into it. You can also start a new order with the same file anytime." + SIGN)
+
+
+def owner_ai_down(page_errors):
+    err = "\n".join(page_errors)[-1500:]
+    return ("The AI service stopped answering, so every page of an order failed at the reading step.\n\n"
+            f"Likely cause: {_hint(err)}\n\n"
+            "Orders are not failed. They wait and try again on their own (5 minutes, then longer, for about 7 hours). "
+            "The order page tells customers we're catching up. This alert is sent once per outage.\n\n"
+            f"Error, last lines:\n{err}\n")
+
+
 def paid(link, o):
     return ("Thank you for your payment. Your tactile graphics are ready to download.\n\n"
             f"Download your print-ready PDF here:\n{link}\n\n"
@@ -60,6 +76,15 @@ def pack(code, pages):
 
 def _hint(err: str) -> str:
     e = err.lower()
+    if "gemini" in e or "generativelanguage" in e or "googleapis" in e:
+        if "429" in e or "quota" in e or "resource_exhausted" in e or "billing" in e or "credit" in e:
+            return ("Gemini is out of credit or over its quota. Add credit in Google AI Studio (Billing), "
+                    "then use Convert again.")
+        if "401" in e or "403" in e or "api key" in e or "permission" in e:
+            return "The Gemini API key was rejected. Re-enter it on the admin Gemini page."
+        if "500" in e or "503" in e or "unavailable" in e or "overloaded" in e or "timeout" in e:
+            return "Gemini was down or overloaded. Usually fine on a retry: use Convert again."
+        return "Gemini returned an error. The full message is below and on the admin order page."
     if "claude api error 401" in e or "authentication" in e:
         return "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY on the server."
     if "credit" in e or "billing" in e:

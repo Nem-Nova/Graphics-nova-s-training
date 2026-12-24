@@ -3,7 +3,7 @@
 {% block main %}
 <h1>Gemini key</h1>
 {% include "_admin_nav.html" %}
-<p>A key for Google's Gemini AI, used to test Gemini against Claude on our test pages. Customers' pages keep using Claude until you choose otherwise.</p>
+<p>A key for Google's Gemini AI, which reads customers' pages by default (Claude is used when you choose it on the AI settings). The key must belong to a Google project with billing turned on: on Google's free tier, uploads can be used to improve Google's products and read by Google's reviewers, which the privacy page rules out.</p>
 <p>The Gemini key is <strong>{{ 'saved' if configured else 'not saved yet' }}</strong>{% if configured %}, ending in {{ tail }}{% endif %}.</p>
 
 <h2>Save a key</h2>

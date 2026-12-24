@@ -1,7 +1,7 @@
 """graphics.novastraining.com — order site for AI-made tactile graphics."""
 from __future__ import annotations
 from starlette.concurrency import run_in_threadpool
-import hashlib, hmac, io, json, os, re, secrets, time, logging
+import hashlib, hmac, io, json, os, re, secrets, shutil, threading, time, traceback, logging
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import notify, config, db, emails, jobs, mailer, paypal, security, retention, adminauth, discounts
 from app.braille import TEXT_NAMES, MATH_NAMES, ENGLISH_CODES
+log = logging.getLogger("main")
 from app.pricing import order_price_cents, dollars
 
 logging.basicConfig(level=logging.INFO)
@@ -20,12 +21,19 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(_app):
     db.conn()
+    from app import settings, backup
+    if not settings.get("test_key_migrated"):          # one-time carry-over, see config.LEGACY_TEST_KEY_HASH
+        if "TEST_KEY_HASH" not in os.environ:
+            settings.set("test_key_hash", config.LEGACY_TEST_KEY_HASH)
+        settings.set("test_key_migrated", True)
+    backup.start()
     jobs.start()
     retention.start()
     mailer.start_pairing()
     yield
 
-app = FastAPI(title="Nova's Training Tactile Graphics", docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="Nova's Training Tactile Graphics", docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
 tpl.env.globals.update(year=time.strftime("%Y"), dollars=dollars, config=config, TEXT_NAMES=TEXT_NAMES, MATH_NAMES=MATH_NAMES, ENGLISH_CODES=ENGLISH_CODES)
@@ -115,10 +123,16 @@ def is_test(o) -> bool:
     return bool(o.get("test"))
 
 
+def test_key_hash() -> str:
+    """The test key's hash: from the server's env file, else from the admin settings (turned off on the admin page)."""
+    from app import settings
+    return config.TEST_KEY_HASH or (settings.get("test_key_hash") or "")
+
+
 def test_key_ok(key: str) -> bool:
     """True only for the secret test key (typing a test email address is not enough)."""
-    return bool(config.TEST_KEY_HASH and key) and hmac.compare_digest(
-        config.TEST_KEY_HASH, hashlib.sha256(key.encode()).hexdigest())
+    h = test_key_hash()
+    return bool(h and key) and hmac.compare_digest(h, hashlib.sha256(key.encode()).hexdigest())
 
 
 def get_order(oid: str, t: str, request: Request | None = None):
@@ -189,8 +203,8 @@ def admin_login(request: Request, password: str = Form(""), next: str = Form("/a
 
 
 @app.post("/admin/logout")
-def admin_logout(everywhere: str = Form("")):
-    if everywhere:
+def admin_logout(request: Request, everywhere: str = Form("")):
+    if everywhere and adminauth.session_ok(request.cookies.get(adminauth.SESSION_COOKIE, "")):
         adminauth.sign_out_everywhere()
         admin_log("admin", "", "signed out on every device")
     r = RedirectResponse("/admin/login?msg=" + ("everywhere" if everywhere else "out"), status_code=303)
@@ -425,18 +439,33 @@ async def relay_ack(request: Request):
 
 @app.get("/healthz")
 def healthz():
-    """Public, harmless status: running version and whether info@ email is connected."""
+    """Public status for the uptime monitor: 503 when something that customers need is broken.
+    It names what is wrong, but no server details."""
     try:                                     # written by deploy/update.sh at each update
         version = open(os.path.join(os.path.dirname(HERE), "VERSION")).read().strip() or "unknown"
     except OSError:
         version = "unknown"
+    from app import backup, settings
+    checks = {}
+    try:
+        db.one("SELECT 1 AS x")
+        checks["database"] = "ok"
+    except Exception:
+        checks["database"] = "error"
+    checks["converter"] = "ok" if jobs.workers_alive() else "stopped"
+    checks["ai"] = "waiting for the AI service" if settings.get("ai_down_since") else "ok"
+    try:
+        free = shutil.disk_usage(config.DATA_DIR).free
+        checks["disk"] = "ok" if free > 1_000_000_000 else "low"
+    except OSError:
+        checks["disk"] = "error"
+    checks["backup"] = backup.health()
+    bad = [k for k, v in checks.items() if v not in ("ok", "not set up yet")]
     st = mailer.relay_status()
-    h = hardening_summary()
-    return {"ok": True, "version": version, "email_relay": bool(st.get("paired")),
-            "email_relay_detail": st.get("detail", ""), "emails_waiting": st.get("pending", 0),
-            "data_cleanup": _cleanup_status(),
-            "server_hardening": ({"version": h.get("version"), "failed_steps": h.get("failed", []),
-                                  "ports_closed": h.get("now_blocked", [])} if h else "not run yet")}
+    body = {"ok": not bad, "problems": bad, "checks": checks, "version": version,
+            "email_relay": bool(st.get("paired")), "email_relay_detail": st.get("detail", ""),
+            "emails_waiting": st.get("pending", 0), "data_cleanup": _cleanup_status()}
+    return JSONResponse(body, status_code=200 if not bad else 503)
 
 
 def _cleanup_status():
@@ -633,7 +662,7 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
         return start_page(request, status=429, errors=[("files", "Too many uploads from your connection in the "
                           "last few minutes. Please wait 10 minutes and try again.")], form={})
     form = {"email": email, "name": name, "purpose": purpose, "code": code, "math_code": math_code, "delivery": delivery,
-            "paper": paper, "mode": mode, "subjects": subjects}
+            "paper": paper, "mode": mode, "subjects": subjects, "rights": bool(rights)}
     if delivery == "mail":
         log_interest("mail_selected", email=email.strip(), message=purpose.strip(), source="order-submit",
                      visitor=visitor_id(request))
@@ -769,7 +798,10 @@ def revise(oid: str, t: str = "", feedback: str = Form("")):
         return RedirectResponse(f"/o/{oid}?t={t}&msg=empty_feedback", status_code=303)
     if o["revisions"] >= config.MAX_REVISIONS:
         return RedirectResponse(f"/o/{oid}?t={t}&msg=revision_limit", status_code=303)
-    db.update_order(oid, status="revising", feedback=feedback.strip()[:2000], revisions=o["revisions"] + 1)
+    with order_lock(oid):
+        if not db.update_order_if(oid, "proof", status="revising", feedback=feedback.strip()[:2000],
+                                  revisions=o["revisions"] + 1, paypal_order_id=None, ai_retries=0, ai_wait_until=None):
+            return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
     db.add_message(oid, "customer", f"Asked for changes: {feedback.strip()[:2000]}")
     notify.send("new", f"Order {oid}: the customer asked for changes.", title="Change request",
                 url=notify.order_url(oid), test_order=bool(o.get("test")))
@@ -821,6 +853,18 @@ def reminders_set(oid: str, t: str = "", on: str = Form("")):
     return RedirectResponse(f"/o/{oid}/reminders?t={t}&done=1", status_code=303)
 
 
+_order_locks: dict = {}
+_order_locks_guard = threading.Lock()
+
+
+def order_lock(oid: str) -> threading.Lock:
+    """One request at a time may pay for, or change, an order (double clicks, two PayPal returns)."""
+    with _order_locks_guard:
+        if len(_order_locks) > 5000:
+            _order_locks.clear()
+        return _order_locks.setdefault(oid, threading.Lock())
+
+
 @app.post("/o/{oid}/pay/paypal")
 def pay_paypal(oid: str, t: str = ""):
     o = get_order(oid, t)
@@ -855,17 +899,48 @@ def _capture_checked(pid: str, kind: str, ref: str):
 
 @app.get("/o/{oid}/paypal-return")
 def paypal_return(oid: str, t: str = "", token: str = ""):
-    o = get_order(oid, t)
-    if o["status"] == "paid":
-        return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
-    if not token or token != o["paypal_order_id"]:
+    get_order(oid, t)
+    with order_lock(oid):
+        o = get_order(oid, t)
+        if o["status"] == "paid":
+            return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+        if o["status"] != "proof" or not token or token != o["paypal_order_id"]:
+            return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+        pay = db.one("SELECT * FROM payments WHERE paypal_order_id=?", token)
+        if not pay or pay["amount_cents"] != discounts.final_cents(o):
+            # the order changed after the customer left for PayPal (a revision, or a code added or removed):
+            # don't take the old amount; they pay again at today's price
+            db.update_order(oid, paypal_order_id=None)
+            return RedirectResponse(f"/o/{oid}?t={t}&msg=price_changed#pay", status_code=303)
+        off = max(0, (o.get("price_cents") or 0) - pay["amount_cents"])
+        code = o.get("discount_code") or ""
+        if off and not discounts.take_use(code):      # the code ran out while this customer was at PayPal
+            db.update_order(oid, paypal_order_id=None)
+            return RedirectResponse(f"/o/{oid}?t={t}&msg=discount_bad#pay", status_code=303)
+        try:
+            ok = _capture_checked(token, "order", oid)
+        except HTTPException:
+            if off:
+                discounts.give_back(code)
+            raise
+        except Exception:
+            if off:
+                discounts.give_back(code)
+            log.warning("PayPal capture error for %s:\n%s", oid, traceback.format_exc())
+            return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
+        if not ok and off:
+            discounts.give_back(code)
+        if ok and db.update_order_if(oid, "proof", status="paid", paid_via="paypal", paid_at=time.time()):
+            discounts.mark_used(oid, off=off, count=False)
+            _paid_mail(oid)
+            return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
+        if ok:          # money was taken but the order had moved on: never lose it silently
+            notify.send("failed", f"Order {oid}: a PayPal payment was captured but the order was no longer a proof. "
+                        "Check it and refund or mark paid.", url=notify.order_url(oid), test_order=bool(o.get("test")))
+        else:
+            notify.send("failed", f"Order {oid}: PayPal capture failed or the amount didn't match. Check PayPal.",
+                        url=notify.order_url(oid), test_order=bool(o.get("test")))
         return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
-    if _capture_checked(token, "order", oid):
-        db.update_order(oid, status="paid", paid_via="paypal", paid_at=time.time())
-        discounts.mark_used(oid)
-        _paid_mail(oid)
-        return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
-    return RedirectResponse(f"/o/{oid}?t={t}&msg=payment_failed", status_code=303)
 
 
 @app.post("/o/{oid}/discount")
@@ -889,11 +964,26 @@ def apply_discount(oid: str, t: str = "", discount_code: str = Form(""), remove:
 @app.post("/o/{oid}/pay/free")
 def pay_free(oid: str, t: str = ""):
     """An order whose discount code covers the whole price."""
-    o = get_order(oid, t)
-    if o["status"] != "proof" or needs_decision(o) or discounts.final_cents(o) > 0:
-        return RedirectResponse(f"/o/{oid}?t={t}#pay", status_code=303)
-    db.update_order(oid, status="paid", paid_via="discount", paid_at=time.time())
-    discounts.mark_used(oid)
+    get_order(oid, t)
+    with order_lock(oid):
+        o = get_order(oid, t)
+        if o["status"] != "proof" or needs_decision(o) or discounts.final_cents(o) > 0:
+            return RedirectResponse(f"/o/{oid}?t={t}#pay", status_code=303)
+        off = discounts.order_discount(o)
+        conn = db.conn()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not discounts.take_use(o.get("discount_code") or ""):
+                conn.execute("ROLLBACK")
+                return RedirectResponse(f"/o/{oid}?t={t}&msg=discount_bad#pay", status_code=303)
+            if not db.update_order_if(oid, "proof", status="paid", paid_via="discount", paid_at=time.time(),
+                                      discount_cents=off):
+                conn.execute("ROLLBACK")
+                return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
     admin_log("order", oid, "paid with discount code", o.get("discount_code") or "")
     _paid_mail(oid)
     return RedirectResponse(f"/o/{oid}?t={t}&msg=paid", status_code=303)
@@ -906,6 +996,12 @@ def admin_log(kind: str, ref: str, action: str, detail: str = ""):
 
 @app.post("/o/{oid}/pay/pack")
 def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
+    get_order(oid, t)
+    with order_lock(oid):
+        return _pay_pack(oid, t, pack_code)
+
+
+def _pay_pack(oid, t, pack_code):
     o = get_order(oid, t)
     if o["status"] != "proof":
         return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
@@ -916,6 +1012,11 @@ def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
     conn = db.conn()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        cur = conn.execute("UPDATE orders SET status='paid', paid_via='pack', pack_code=?, paid_at=?, updated=? "
+                           "WHERE id=? AND status='proof'", (code, time.time(), time.time(), oid))
+        if cur.rowcount != 1:                    # already paid by a second click
+            conn.execute("ROLLBACK")
+            return RedirectResponse(f"/o/{oid}?t={t}", status_code=303)
         cur = conn.execute("UPDATE packs SET pages_left = pages_left - ? WHERE code=? AND status='active' AND pages_left >= ?",
                            (need, code, need))
         if cur.rowcount != 1:
@@ -924,8 +1025,6 @@ def pay_pack(oid: str, t: str = "", pack_code: str = Form("")):
             m = "pack_short" if p and p["status"] == "active" else "pack_unknown"
             return RedirectResponse(f"/o/{oid}?t={t}&msg={m}", status_code=303)
         conn.execute("INSERT INTO pack_uses(code, order_id, pages, created) VALUES(?,?,?,?)", (code, oid, need, time.time()))
-        conn.execute("UPDATE orders SET status='paid', paid_via='pack', pack_code=?, paid_at=?, updated=? WHERE id=?",
-                     (code, time.time(), time.time(), oid))
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")

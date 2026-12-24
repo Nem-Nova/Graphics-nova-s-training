@@ -1,10 +1,12 @@
+{% set paper_name = config.PAPERS.get(o.paper or 'letter', config.PAPERS['letter'])[0].split(':')[0] %}
+<p>Every file is laid out for <strong>{{ paper_name }}</strong>, the paper chosen for this order. Load that paper before printing.</p>
 <ul class="downloads">
   <li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=swell">Swell paper (PIAF, Swell Form, capsule paper)</a></h3>
-    <p>PDF, {{ o.tactile_pages }} page{{ 's' if o.tactile_pages != 1 }}. Print at 100% size (turn off "fit to page") with black ink, then run each sheet through your fuser.</p></li>
-  {% if formats.viewplus %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=viewplus">ViewPlus or APH embosser (Tiger, Columbia, Delta, Rogue, PixBlaster, PageBlaster)</a> <span class="tag soon">New</span></h3>
-    <p>PDF with real braille text. Open it in Tiger Designer (part of the free Tiger Software Suite) and emboss from there, so the braille comes out as proper braille cells.</p></li>{% endif %}
-  {% if formats.index %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=index">Index embosser (Basic-D, Everest-D, FanFold-D, BrailleBox V5)</a> <span class="tag soon">New</span></h3>
-    <p>ZIP with a picture of each page for Index Braille Tactile Graphics, a lines-only version, and a braille file. Instructions are inside.</p></li>{% endif %}
+    <p>PDF, {{ o.tactile_pages }} page{{ 's' if o.tactile_pages != 1 }}. Print at 100% size (turn off "fit to page") with black ink, then run each sheet through your fuser.{% if (o.paper or 'letter') != 'letter' %} Swell paper usually comes in letter size, so this order's files won't fit it; start a new order on letter paper for swell paper.{% endif %}</p></li>
+  {% if formats.viewplus %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=viewplus">ViewPlus or APH embosser (Tiger, Columbia, Delta, Rogue, PixBlaster, PageBlaster)</a></h3>
+    <p>PDF with real braille text. Open it in any PDF reader and print to your embosser. In the embosser's printer settings, choose the paper size that matches: {% if o.paper == 'braille' %}11.5x11 (not "11.5x11 office"){% elif o.paper == 'a4' %}A4{% else %}Letter{% endif %}. Print at 100% size, not "fit to page". The ViewPlus braille font must be installed (it comes with the embosser's driver).</p></li>{% endif %}
+  {% if formats.index %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=index">Index embosser (Basic-D, Everest-D, FanFold-D, BrailleBox V5)</a> <span class="tag">Not yet tested on an Index</span></h3>
+    <p>ZIP with a picture of each page for Index Braille Tactile Graphics, a lines-only version, and a braille file. Instructions are inside. We haven't tested these on an Index embosser yet; if anything comes out wrong, tell us and we'll fix it or refund you.</p></li>{% endif %}
   {% if formats.brf %}<li><h3><a href="/o/{{ o.id }}/download?t={{ t }}&amp;fmt=brf">Braille text only (BRF)</a></h3>
     <p>All the words on every page, titles, instructions and labels, for any braille embosser or braille display.</p></li>{% endif %}
 </ul>

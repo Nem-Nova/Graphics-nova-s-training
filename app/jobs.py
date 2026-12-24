@@ -23,15 +23,42 @@ def enqueue(oid):
     _q.put(oid)
 
 
+def enqueue_later(seconds, oid):
+    tm = threading.Timer(max(1, seconds), _q.put, args=(oid,))
+    tm.daemon = True
+    tm.start()
+
+
 def start():
     global _started
     if _started:
         return
     _started = True
-    for o in db.all_("SELECT id FROM orders WHERE status IN ('queued','processing','revising')"):
-        _q.put(o["id"])
+    for o in db.all_("SELECT id, ai_wait_until, starts FROM orders WHERE status IN ('queued','processing','revising')"):
+        if (o.get("starts") or 0) >= 3:       # it brought the service down 3 times: stop retrying it
+            db.update_order(o["id"], status="failed", starts=0,
+                            error="The service stopped 3 times while converting this order (probably out of memory).")
+            try:
+                from app import notify
+                notify.send("failed", f"Order {o['id']} was stopped after it crashed the service 3 times.",
+                            url=notify.order_url(o["id"]))
+            except Exception:
+                pass
+            continue
+        wait = (o.get("ai_wait_until") or 0) - time.time()
+        if wait > 0:
+            enqueue_later(wait, o["id"])
+        else:
+            _q.put(o["id"])
     for i in range(max(1, config.WORKERS)):          # several orders convert at once
         threading.Thread(target=_loop, daemon=True, name=f"converter-{i}").start()
+
+
+def workers_alive() -> bool:
+    """False if the converter threads have stopped (or were never started, as in tests that don't start them)."""
+    if not _started:
+        return True
+    return any(t.name.startswith("converter-") and t.is_alive() for t in threading.enumerate())
 
 
 _active = set()
@@ -46,26 +73,44 @@ def _loop():
                 threading.Timer(15, _q.put, args=(oid,)).start()
                 continue
             _active.add(oid)
-        _run(oid)
+        try:
+            _run(oid)
+        except Exception:                      # a broken alert must never stop this worker for good
+            log.error("worker error on %s:\n%s", oid, traceback.format_exc())
+            with _active_lock:
+                _active.discard(oid)
 
 
 def _run(oid):
     """Convert one order; on a crash, mark it failed (or keep a paid order paid) and alert the owner."""
     if True:
+        db.run("UPDATE orders SET starts=COALESCE(starts,0)+1 WHERE id=?", oid)
         try:
             process(oid)
         except Exception:
             log.error("order %s failed:\n%s", oid, traceback.format_exc())
             before = (db.one("SELECT status_before FROM orders WHERE id=?", oid) or {}).get("status_before")
+            err = traceback.format_exc()[-2000:]
+            cur = db.one("SELECT * FROM orders WHERE id=?", oid) or {}
+            busy = ("queued", "processing", "revising")
             if before == "paid":               # an admin re-run of a paid order broke: the customer keeps what they had
-                db.update_order(oid, status="paid", error=traceback.format_exc()[-2000:], admin_instruction=None,
-                                admin_mode=None, admin_notify=0, status_before=None)
+                db.update_order_if(oid, busy, status="paid", error=err, admin_instruction=None,
+                                   admin_mode=None, admin_notify=0, status_before=None)
                 db.add_message(oid, "claude", "The new conversion failed with a technical error, so the order "
                                "keeps its earlier files. See Error below.")
+            elif cur.get("status") == "revising" and _has_proof(oid, cur):
+                # a change request broke: keep the proof the customer already had, so they can still pay for it
+                db.update_order_if(oid, busy, status="proof", error=err, admin_instruction=None,
+                                   admin_mode=None, admin_notify=0, status_before=None)
+                db.add_message(oid, "claude", "We couldn't make the changes because of a technical problem. "
+                               "Your earlier proof is unchanged.")
             else:
-                db.update_order(oid, status="failed", error=traceback.format_exc()[-2000:], admin_instruction=None,
-                                admin_mode=None, admin_notify=0, status_before=None)
+                db.update_order_if(oid, busy, status="failed", error=err, admin_instruction=None,
+                                   admin_mode=None, admin_notify=0, status_before=None)
             o = db.one("SELECT * FROM orders WHERE id=?", oid)
+            if o and o["status"] == "failed" and o.get("email") and not o.get("admin_mode"):
+                mailer.send(o["email"], "We had a problem with your tactile graphics order",
+                            emails.customer_failed(f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}"))
             if o:
                 subject, body = emails.owner_failed(o)
                 mailer.send(config.NOTIFY_EMAIL, subject, body)
@@ -74,8 +119,46 @@ def _run(oid):
                             + (" (it was paid; the customer keeps the earlier files)" if o["status"] == "paid" else "")
                             + ". Details are on the order page.", url=notify.order_url(oid), test_order=bool(o.get("test")))
         finally:
+            db.run("UPDATE orders SET starts=0 WHERE id=?", oid)   # it finished (well or not) without killing us
             with _active_lock:
                 _active.discard(oid)
+
+
+def _has_proof(oid, o) -> bool:
+    d = order_dir(oid)
+    return bool(o.get("price_cents")) and os.path.exists(os.path.join(d, "tactile.pdf")) \
+        and os.path.isdir(os.path.join(d, "preview"))
+
+
+AI_RETRY_MINUTES = [5, 10, 20, 30, 60, 60, 60, 60, 60, 60]   # about 7 hours of tries before giving up
+
+
+def _ai_unavailable(oid, o, page_errors) -> bool:
+    """Every page failed at the AI step (outage, empty credit, rate limit). Hold the order and try again
+    later instead of failing it. Returns False once the retries are used up."""
+    n = int(o.get("ai_retries") or 0)
+    if n >= len(AI_RETRY_MINUTES):
+        return False
+    wait = AI_RETRY_MINUTES[n] * 60
+    back = "revising" if o["status"] == "revising" else "queued"
+    db.update_order_if(oid, ("queued", "processing", "revising"), status=back, ai_retries=n + 1,
+                       ai_wait_until=time.time() + wait, error="\n".join(page_errors)[-4000:])
+    from app import settings, notify
+    first = not settings.get("ai_down_since")
+    settings.set("ai_down_since", settings.get("ai_down_since") or time.time())
+    if first:                                   # one alert per outage, not one per order
+        mailer.send(config.NOTIFY_EMAIL, "The AI service is not answering: orders are waiting",
+                    emails.owner_ai_down(page_errors))
+        notify.send("failed", "The AI service is not answering, so new orders are waiting and will retry "
+                    "on their own. Check the Gemini credit and status.", title="AI unavailable")
+    enqueue_later(wait, oid)
+    return True
+
+
+def ai_recovered():
+    from app import settings
+    if settings.get("ai_down_since"):
+        settings.set("ai_down_since", None)
 
 
 def process(oid: str):
@@ -90,8 +173,15 @@ def process(oid: str):
     if expert:
         history = "\n".join(f"- {m['role']}: {m['text'][:600]}" for m in db.messages(oid)[:-1]
                              if m["role"] in ("customer", "admin"))
-    db.update_order(oid, status="processing")
+    if (o.get("ai_wait_until") or 0) > time.time() + 5:          # woken early (a restart): wait the rest
+        enqueue_later(o["ai_wait_until"] - time.time(), oid)
+        return
+    if not revising:                    # a change request keeps "revising", so a restart still knows it was one
+        if not db.update_order_if(oid, ("queued", "processing"), status="processing"):
+            return
     d = order_dir(oid)
+    from app import ai as _ai_mod
+    _ai_mod.CURRENT_ORDER.oid = oid
     pages = sorted(f for f in os.listdir(d) if f.startswith("src-") and f.endswith(".png"))
     scenes, pdfs, notes, reports = [], [], [], []
     page_errors = []
@@ -194,18 +284,30 @@ def process(oid: str):
         pdfs.append(pdf)
 
     if page_errors and not pdfs and not any(sc.get("status") == "not_workable" for sc in scenes):
+        if not admin_run and _ai_unavailable(oid, o, page_errors):
+            return
         raise RuntimeError("every page failed:\n" + "\n".join(page_errors))
+    if not page_errors or pdfs:
+        ai_recovered()
+    BUSY = ("processing", "revising")
     if page_errors:
         db.update_order(oid, error="\n".join(page_errors)[-4000:])
     description = "\n\n".join(sc.get("description", "") for sc in scenes if sc.get("description"))
     _claude_reply(oid, scenes, notes, len(pdfs))
     if not pdfs and was_paid:                 # an admin retry of a paid order that didn't work: keep what they had
-        db.update_order(oid, status="paid", admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+        db.update_order_if(oid, BUSY, status="paid", admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+        return
+    if not pdfs and revising and _has_proof(oid, o):    # the change request didn't work: keep the earlier proof
+        db.update_order_if(oid, BUSY, status="proof", admin_instruction=None, admin_mode=None, admin_notify=0,
+                           status_before=None, ai_retries=0, ai_wait_until=None)
+        db.add_message(oid, "claude", "We couldn't make those changes clearly, so your earlier proof is unchanged. "
+                       + " ".join(notes))
         return
     if not pdfs:
-        db.update_order(oid, status="not_workable", description=description, skipped=json.dumps(skipped),
+        if not db.update_order_if(oid, BUSY, status="not_workable", description=description, skipped=json.dumps(skipped),
                         status_reason=" ".join(notes) or "This picture can't be made into a clear tactile graphic.",
-                        notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0)
+                        notes=json.dumps(notes), report=json.dumps(reports), source_pages=len(pages), workable_pages=0):
+            return
         o = db.one("SELECT * FROM orders WHERE id=?", oid)
         db.update_order(oid, admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
         if not admin_run or o.get("admin_notify"):
@@ -225,7 +327,7 @@ def process(oid: str):
         combine([p[:-4] + "-lines.pdf" for p in pdfs], os.path.join(d, "tactile-lines.pdf"))
         formats.write_brf(brf_pages, os.path.join(d, "tactile.brf"))
         formats.make_index_zip(final, os.path.join(d, "tactile-lines.pdf"), os.path.join(d, "tactile.brf"),
-                               os.path.join(d, "tactile-index.zip"))
+                               os.path.join(d, "tactile-index.zip"), paper=o.get("paper") or "letter")
     except Exception:
         log.warning("embosser formats failed for %s:\n%s", oid, traceback.format_exc())
     prev = os.path.join(d, "preview")
@@ -233,7 +335,7 @@ def process(oid: str):
     n_tactile = len(previews(final, prev))
     notify = bool(o.get("admin_notify"))
     if was_paid:                    # fixing a paid order: new files, same payment, nothing to approve again
-        db.update_order(oid, status="paid", description=description, notes=json.dumps(notes),
+        db.update_order_if(oid, BUSY, status="paid", description=description, notes=json.dumps(notes),
                         report=json.dumps(reports), tactile_pages=n_tactile,
                         error=("\n".join(page_errors)[-4000:] or None),
                         admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
@@ -243,12 +345,15 @@ def process(oid: str):
                         "We've updated your tactile graphics. Download the new files here:\n"
                         f"{config.PUBLIC_URL}/o/{oid}?t={o['token']}" + emails.SIGN)
         return
-    db.update_order(oid, status="proof", description=description, notes=json.dumps(notes),
+    if not db.update_order_if(oid, BUSY, status="proof", description=description, notes=json.dumps(notes),
                     report=json.dumps(reports), source_pages=len(pages), workable_pages=workable,
                     tactile_pages=n_tactile, price_cents=order_price_cents(workable),
                     error=("\n".join(page_errors)[-4000:] or None),
                     skipped=json.dumps(skipped) if skipped else None, partial_ok=0,
-                    admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None)
+                    admin_instruction=None, admin_mode=None, admin_notify=0, status_before=None,
+                    ai_retries=0, ai_wait_until=None, paypal_order_id=None):
+        log.warning("order %s changed while converting (cancelled or paid by the admin); result not applied", oid)
+        return
     o = db.one("SELECT * FROM orders WHERE id=?", oid)
     if admin_run and not notify:    # the admin is refining it quietly; the customer hears nothing yet
         return

@@ -90,21 +90,33 @@ def write_brf(pages: list[list[str]], path: str, lines_per_page=25):
 INDEX_README = """Tactile graphics from Nova's Training, for Index braille embossers (Basic-D, Everest-D, FanFold-D, BrailleBox V5)
 
 Files in this folder:
-- page-01.png, page-02.png ...: each tactile page with its braille, at full size (8.5 by 11 inches, 200 dpi).
+- page-01.png, page-02.png ...: each tactile page with its braille, at full size ({size}, 200 dpi).
 - page-01-lines.png ...: the same pages with lines and shapes only, no braille. Use these in
   Index Braille Tactile Graphics if you want the embosser to add its own braille.
 - braille.brf: all the braille text on every page (titles, instructions, labels and keys), in reading order,
   one tactile page per braille page.
 
 To emboss: open a page image in Index Braille Tactile Graphics (free for Index V5 embossers), set the
-paper to 8.5 by 11 inches, and emboss. If braille made of dots from the image is hard to read on your
+paper to {paper_setting}, and emboss. If braille made of dots from the image is hard to read on your
 embosser, use the lines-only image and add the labels from braille.brf as braille text.
+
+These Index files have not yet been tested on an Index embosser by us. If anything comes out wrong, tell us
+your model and what happened, and we'll fix it or refund you.
 
 Questions or results to report: info@novastraining.com
 """
 
+INDEX_SIZES = {"letter": ("8.5 by 11 inches", "8.5 by 11 inches (letter)"),
+               "braille": ("11 inches wide by 11.5 inches tall", "11.5 by 11 inch braille paper"),
+               "a4": ("210 by 297 millimetres", "A4")}
 
-def make_index_zip(full_pdf: str, lines_pdf: str, brf: str, zip_path: str):
+
+def index_readme(paper: str = "letter") -> str:
+    size, setting = INDEX_SIZES.get(paper, INDEX_SIZES["letter"])
+    return INDEX_README.format(size=size, paper_setting=setting)
+
+
+def make_index_zip(full_pdf: str, lines_pdf: str, brf: str, zip_path: str, paper: str = "letter"):
     work = os.path.join(os.path.dirname(zip_path), "index-build")
     os.makedirs(work, exist_ok=True)
     for f in os.listdir(work):
@@ -112,7 +124,7 @@ def make_index_zip(full_pdf: str, lines_pdf: str, brf: str, zip_path: str):
     subprocess.run(["pdftoppm", "-r", "200", "-gray", "-png", full_pdf, os.path.join(work, "page")], check=True)
     subprocess.run(["pdftoppm", "-r", "200", "-gray", "-png", lines_pdf, os.path.join(work, "lines")], check=True)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("README.txt", INDEX_README)
+        z.writestr("README.txt", index_readme(paper))
         z.write(brf, "braille.brf")
         for name in sorted(os.listdir(work)):
             n = name.split("-")[-1].split(".")[0]               # pdftoppm numbers pages 1, 01 or 001

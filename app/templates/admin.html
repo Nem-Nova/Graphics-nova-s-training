@@ -5,6 +5,16 @@
 {% if msg and msg.startswith('pack_created:') %}{% set msg = 'Pack created: ' ~ msg.split(':',1)[1] %}{% endif %}
 {% include "_admin_nav.html" %}
 
+<h2 id="launch">Ready for real customers: {{ 'yes' if launch.ready else 'not yet' }}</h2>
+<ul>{% for name, ok, text in launch['items'] %}<li>{{ name }}: {{ text }}{{ '' if ok else ' (needs attention)' }}</li>{% endfor %}</ul>
+{% if launch['items'][1][1] == false %}
+<form method="post" action="/admin/settings/test-mode">
+  <div class="choice"><input type="checkbox" id="test-off" name="confirm" value="1">
+    <label for="test-off">Turn test mode off. The test key will stop skipping payment. This can't be undone from here.</label></div>
+  <button type="submit">Turn test mode off</button>
+</form>
+{% endif %}
+
 <h2>Money</h2>
 <ul>
   <li>PayPal payments received: {{ dollars(money.paid) }} all time, {{ dollars(money30.paid) }} in the last 30 days.</li>

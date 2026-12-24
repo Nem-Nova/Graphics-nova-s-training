@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Admin: Backups{% endblock %}
+{% block main %}
+<h1>Backups</h1>
+{% include "_admin_nav.html" %}
+<p>Every night the site saves a copy of the order records, payments, page packs, discount codes and settings. It keeps
+the last 14 on the server. Uploaded pictures and finished files are not included; they're deleted on a schedule anyway.</p>
+
+<h2>Status: {{ st.health }}</h2>
+<ul>
+  <li>Last backup: {% if st['last'].at %}{{ st['last'].at|datefmt }}, {{ (st['last'].bytes or 0) // 1024 }} KB{% else %}none yet{% endif %}.</li>
+  {% if st.last_error.at and (not st['last'].at or st.last_error.at > st['last'].at) %}<li>Last failure: {{ st.last_error.at|datefmt }}: {{ st.last_error.error }}</li>{% endif %}
+  <li>Off-site copy: {% if st.offsite_ready %}{% if st.offsite.ok %}last copied {{ st.offsite.at|datefmt }}{% else %}failing: {{ st.offsite.error or 'not tried yet' }}{% endif %}{% else %}not set up{% endif %}.</li>
+  <li>Backups kept on the server: {{ st.files|length }}.</li>
+</ul>
+<form method="post" action="/admin/backups/run" class="inline"><button type="submit">Back up now</button></form>
+{% if st.files %}<p><a href="/admin/backups/latest">Download the newest backup</a> (a .tar.gz file; keep it somewhere safe off the server).</p>{% endif %}
+
+<h2 id="offsite">Off-site copy</h2>
+<p>A copy on the server is lost if the server is. To keep one elsewhere, make a storage bucket (for example Linode
+Object Storage) and an access key for it, then fill this in. Copies are encrypted before they leave the server.</p>
+<form method="post" action="/admin/backups/offsite" autocomplete="off">
+  <label for="s3-endpoint">Storage address (for Linode, like us-east-1.linodeobjects.com)</label>
+  <input type="text" id="s3-endpoint" name="endpoint" value="{{ s3.endpoint or '' }}" autocomplete="off">
+  <label for="s3-bucket">Bucket name</label>
+  <input type="text" id="s3-bucket" name="bucket" value="{{ s3.bucket or '' }}" autocomplete="off">
+  <label for="s3-region">Region (leave blank for Linode)</label>
+  <input type="text" id="s3-region" name="region" value="{{ s3.region or '' }}" autocomplete="off">
+  <label for="s3-key">Access key</label>
+  <input type="text" id="s3-key" name="key_id" value="" autocomplete="off" placeholder="{{ 'saved' if s3.key_id else '' }}">
+  <label for="s3-secret">Secret key</label>
+  <input type="password" id="s3-secret" name="secret" value="" autocomplete="off" placeholder="{{ 'saved' if s3.secret else '' }}">
+  <p>Leave the access key and secret key blank to keep the saved ones.</p>
+  <button type="submit">Save and test</button>
+</form>
+{% if s3.bucket %}<form method="post" action="/admin/backups/offsite" class="inline"><input type="hidden" name="remove" value="1"><button type="submit" class="danger">Stop off-site copies</button></form>{% endif %}
+
+{% if enc_key %}
+<h2 id="key">Encryption key</h2>
+<p>Off-site copies can only be opened with this key. Save it in your password manager now. If the server is ever
+lost, Claude needs it to restore the copies.</p>
+<label for="enc-key">Encryption key</label>
+<input type="text" id="enc-key" value="{{ enc_key }}" readonly>
+{% endif %}
+{% endblock %}

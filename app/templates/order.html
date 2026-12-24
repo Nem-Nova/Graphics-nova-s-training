@@ -6,6 +6,7 @@
   'paid': 'Payment received. Thank you!',
   'cancelled': 'Payment was cancelled. Your proof is still here whenever you are ready.',
   'payment_failed': 'The payment did not go through. You have not been charged. Please try again.',
+  'price_changed': 'The price changed after you left for PayPal, so that payment was not taken. You have not been charged. Please pay again below.',
   'pack_unknown': 'That pack code was not found. Check the code and try again.',
   'pack_short': 'That pack does not have enough pages left for this order.',
   'empty_feedback': 'Please describe what you would like changed.',
@@ -24,13 +25,14 @@
      data-url="/o/{{ o.id }}/status.json?t={{ t }}">{{ status_text }}</div>
 
 {% if new %}
-<div class="notice"><p><strong>Keep this page's link.</strong> It is the only way back to your order. We also emailed it to {{ o.email }}.</p>
+<div class="notice"><p><strong>Keep this page's link.</strong> It is the only way back to your order. We'll also email it to {{ o.email }} when your proof is ready.</p>
 <p class="mono">{{ link }}</p></div>
 {% endif %}
 
 {% if o.status in ('queued', 'processing', 'revising') %}
+{% if o.ai_wait_until %}<p><strong>Our drawing service is catching up right now.</strong> Your order is safe and will carry on by itself. We'll email you when the proof is ready. You haven't been charged.</p>{% endif %}
 <p>You can stay on this page; we'll tell you when the proof is ready. Or come back later using your link.</p>
-<p id="ready-link" hidden><a href="/o/{{ o.id }}?t={{ t }}">Show my proof</a></p>
+<p id="ready-link" hidden><a href="/o/{{ o.id }}?t={{ t }}">Show my order</a></p>
 <noscript><p><a href="/o/{{ o.id }}?t={{ t }}">Check again</a></p></noscript>
 
 {% elif o.status == 'proof' %}
@@ -121,7 +123,7 @@
 
 {% elif o.status in ('not_workable', 'failed') %}
 <h2>What happened</h2>
-<p>{{ o.status_reason or status_text }}</p>
+{% if o.status_reason and o.status_reason != status_text %}<p>{{ o.status_reason }}</p>{% endif %}
 <p><a href="/">Start a new order</a></p>
 {% endif %}
 
@@ -132,7 +134,7 @@ order now, including your pictures, our files and your contact details:</p>
 <form method="post" action="/o/{{ o.id }}/delete?t={{ t }}">
   <div class="choice"><input type="checkbox" id="confirm-delete" name="confirm" value="yes">
     <label for="confirm-delete">I understand this can't be undone{{ ' and my downloads will stop working' if o.status == 'paid' }}.</label></div>
-  <button type="submit" class="secondary">Delete this order</button>
+  <button type="submit" class="danger">Delete this order</button>
 </form>
 {% endif %}
 

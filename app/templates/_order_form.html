@@ -69,7 +69,7 @@
     {% endfor %}
   </fieldset>
 
-  <fieldset class="field{{ ' has-error' if 'paper' in err }}" id="paper" aria-describedby="paper-hint">
+  <fieldset class="field{{ ' has-error' if 'paper' in err }}" id="paper" aria-describedby="paper-hint{{ ' paper-error' if 'paper' in err }}">
     <legend>Paper you'll print on</legend>
     <p class="hint" id="paper-hint">Every download is laid out to fill this paper. Embossers usually use 11.5 by 11 inch braille paper; swell paper is usually letter size.</p>
     {% if 'paper' in err %}<p class="error" id="paper-error">{{ err['paper'] }}</p>{% endif %}
@@ -94,13 +94,14 @@
 
   <div class="field{{ ' has-error' if 'rights' in err }}" id="rights-wrap">
     {% if 'rights' in err %}<p class="error" id="rights-error">{{ err['rights'] }}</p>{% endif %}
-    <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' aria-invalid="true"'|safe if 'rights' in err }}>
+    <div class="choice"><input type="checkbox" id="rights" name="rights" value="yes"{{ ' checked' if form.rights }}{{ ' aria-invalid="true" aria-describedby="rights-error"'|safe if 'rights' in err }} required>
       <label for="rights">I have the right to make an accessible copy of this material for a person who is blind or has a print disability, and I agree to the <a href="/terms">terms</a>.</label></div>
     <p class="hint">See how we handle and delete your uploads in our <a href="/privacy">privacy policy</a>.</p>
   </div>
 
   <div class="submit-row">
-    <button type="submit" class="btn btn-blue btn-lg" aria-describedby="submit-hint">Get my free proof</button>
+    <button type="submit" class="btn btn-blue btn-lg" aria-describedby="submit-hint" data-busy-text="Uploading your pages. This can take a minute.">Get my free proof</button>
+    <p class="visually-hidden" role="status" aria-live="polite" id="submit-live"></p>
     <p class="hint" id="submit-hint">Free. No payment details needed. Your proof is usually ready in a few minutes.</p>
   </div>
   </div>

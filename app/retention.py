@@ -6,7 +6,10 @@ What is kept, and for how long (also stated on the privacy page, /privacy):
     90 days after payment for paid orders (so customers can download again), then deleted.
   - Customer email, name, notes and change requests on an order: deleted with the files for unpaid orders;
     for paid orders kept 1 year (receipts and questions), then deleted. Order numbers and amounts stay (bookkeeping).
-  - Visitor network addresses (used only for the daily free-proof limit): 3 days.
+  - Visitor network addresses (used only for the daily free-proof limit): 3 days in the database.
+  - Saved AI readings (plan_cache, used so a re-run doesn't pay twice): deleted with the order's files, and never
+    kept more than 90 days.
+  - Free-text notes in the admin log and refund records: 1 year.
   - Emails waiting to be sent are deleted 30 days after they go out.
   - PayPal's payment details (payer name, address): reduced to the amount and status after 30 days.
   - Mailed-copies requests (email and message): 1 year.
@@ -30,10 +33,29 @@ UNPAID = ("proof", "not_workable", "failed", "cancelled", "queued", "processing"
 PENDING_PACK_DAYS = 30
 UNSENT_EMAIL_DAYS = 90
 SCRUB = dict(email="", name="", purpose="", feedback="", ip=None, description=None, status_reason=None,
-             notes=None, error=None, report=None, skipped=None)
+             notes=None, error=None, report=None, skipped=None, subjects="", admin_note=None,
+             admin_instruction=None)
+PLAN_CACHE_DAYS = PAID_FILES_DAYS     # saved AI readings never outlive the files they were made from
+
+
+def _forget_plans(oid: str):
+    """Delete the saved AI readings made for this order (they hold text transcribed from the upload)."""
+    keys = os.path.join(jobs.order_dir(oid), "plan_keys.txt")
+    try:
+        names = set(open(keys).read().split())
+    except OSError:
+        return
+    cache = os.path.join(config.DATA_DIR, "plan_cache")
+    for k in names:
+        if k.replace("-", "").isalnum():
+            try:
+                os.remove(os.path.join(cache, k + ".json"))
+            except OSError:
+                pass
 
 
 def _delete_files(oid: str):
+    _forget_plans(oid)
     d = jobs.order_dir(oid)
     if os.path.isdir(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -45,7 +67,8 @@ def forget_order(oid: str, status: str | None = None):
     sets = ", ".join(f"{k}=?" for k in SCRUB) + ", files_deleted=?, updated=?" + (", status=?" if status else "")
     vals = list(SCRUB.values()) + [time.time(), time.time()] + ([status] if status else [])
     db.run(f"UPDATE orders SET {sets} WHERE id=?", *vals, oid)
-    db.run("UPDATE outbox SET body='(deleted)', reply_to=NULL, to_addr=NULL WHERE body LIKE ?", f"%/o/{oid}?%")
+    for pat in (f"%/o/{oid}?%", f"%/admin/order/{oid}%"):
+        db.run("UPDATE outbox SET body='(deleted)', reply_to=NULL, to_addr=NULL WHERE body LIKE ?", pat)
     db.run("DELETE FROM order_messages WHERE oid=?", oid)
 
 
@@ -87,6 +110,18 @@ def run_once(now: float | None = None) -> dict:
                 shutil.rmtree(path, ignore_errors=True)
                 done["stray_folders"] += 1
     db.run("UPDATE orders SET ip=NULL WHERE ip IS NOT NULL AND created < ?", now - IP_DAYS * DAY)
+    db.run("UPDATE interest SET visitor=NULL WHERE visitor IS NOT NULL AND created < ?", now - IP_DAYS * DAY)
+    db.run("UPDATE admin_log SET detail='' WHERE detail != '' AND created < ?", now - PAID_CONTACT_DAYS * DAY)
+    db.run("UPDATE refunds SET note=NULL WHERE note IS NOT NULL AND created < ?", now - PAID_CONTACT_DAYS * DAY)
+    cache = os.path.join(config.DATA_DIR, "plan_cache")
+    if os.path.isdir(cache):
+        for name in os.listdir(cache):
+            path = os.path.join(cache, name)
+            try:
+                if os.path.getmtime(path) < now - PLAN_CACHE_DAYS * DAY:
+                    os.remove(path)
+            except OSError:
+                pass
     db.run("DELETE FROM outbox WHERE sent IS NOT NULL AND sent < ?", now - OUTBOX_DAYS * DAY)
     db.run("DELETE FROM outbox WHERE sent IS NULL AND created < ?", now - UNSENT_EMAIL_DAYS * DAY)
     db.run("UPDATE payments SET raw=NULL WHERE raw IS NOT NULL AND created < ?", now - PAYMENT_RAW_DAYS * DAY)

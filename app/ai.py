@@ -4,7 +4,7 @@ Calls the Claude Messages API with the image and forces a structured answer
 through a tool schema. Coordinates come back in pixels of the image we send.
 """
 from __future__ import annotations
-import base64, logging, math, json, os, time
+import base64, logging, math, json, os, threading, time
 import httpx
 
 API_URL = "https://api.anthropic.com/v1/messages"
@@ -384,8 +384,18 @@ def _plan_cache_get(key):
         return None
 
 
+CURRENT_ORDER = threading.local()     # set by the converter, so saved readings can be deleted with their order
+
+
 def _plan_cache_put(key, plan):
     try:
+        oid = getattr(CURRENT_ORDER, "oid", None)
+        if oid:
+            from app import jobs
+            d = jobs.order_dir(oid)
+            if os.path.isdir(d):
+                with open(os.path.join(d, "plan_keys.txt"), "a") as f:
+                    f.write(key + "\n")
         path = os.path.join(_plan_cache_dir(), key + ".json")
         tmp = path + ".tmp"
         json.dump(plan, open(tmp, "w"))

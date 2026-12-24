@@ -1,3 +1,22 @@
+// Order form: say that the upload is under way, and stop a second press from sending it twice.
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll("form").forEach((form) => {
+    const btn = form.querySelector("button[data-busy-text]");
+    if (!btn) return;
+    const live = document.getElementById("submit-live");
+    let sent = false;
+    form.addEventListener("submit", (e) => {
+      if (sent) { e.preventDefault(); return; }
+      sent = true;
+      btn.setAttribute("aria-disabled", "true");
+      const text = btn.dataset.busyText;
+      if (live) live.textContent = text;
+      btn.textContent = "Uploading…";
+      setTimeout(() => { sent = false; btn.removeAttribute("aria-disabled"); btn.textContent = "Get my free proof"; }, 120000);
+    });
+  });
+});
+
 // Move focus to the error summary after a failed submit, and announce when a proof is ready.
 document.addEventListener("DOMContentLoaded", () => {
   const summary = document.getElementById("error-summary");

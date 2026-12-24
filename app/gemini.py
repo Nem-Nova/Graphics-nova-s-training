@@ -11,25 +11,47 @@ URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateC
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _scale_scene(scene, fx, fy):
-    """Multiply every coordinate in a plan by (fx, fy); radii likewise."""
+    """Multiply every coordinate in a plan by (fx, fy); radii likewise. Anything malformed is left as it is
+    (or dropped) so validate_scene can reject it cleanly instead of this crashing."""
     def pt(p):
-        return [p[0] * fx, p[1] * fy] if isinstance(p, (list, tuple)) and len(p) >= 2 else p
-    for it in scene.get("items", []):
-        for sh in it.get("shapes", []) or []:
-            if sh.get("points"):
+        if isinstance(p, (list, tuple)) and len(p) >= 2 and _num(p[0]) and _num(p[1]):
+            return [p[0] * fx, p[1] * fy]
+        return p
+    if not isinstance(scene, dict):
+        return scene
+    items = scene.get("items")
+    if not isinstance(items, list):
+        scene["items"] = items = []
+    scene["items"] = items = [it for it in items if isinstance(it, dict)]
+    for it in items:
+        shapes = it.get("shapes")
+        if isinstance(shapes, list):
+            it["shapes"] = shapes = [sh for sh in shapes if isinstance(sh, dict)]
+        else:
+            it["shapes"] = shapes = []
+        for sh in shapes:
+            if isinstance(sh.get("points"), list):
                 sh["points"] = [pt(p) for p in sh["points"]]
             for k in ("center", "seed"):
                 if sh.get(k):
                     sh[k] = pt(sh[k])
-            if sh.get("radius"):
-                r = sh["radius"]
+            r = sh.get("radius")
+            if _num(r):
+                sh["radius"] = [r * fx, r * fy]
+            elif isinstance(r, (list, tuple)) and r and all(_num(x) for x in r):
                 sh["radius"] = [r[0] * fx, r[1] * fy] if len(r) >= 2 else [r[0] * fx]
-        for lb in it.get("labels", []) or []:
-            if lb.get("anchor"):
+        labels = it.get("labels")
+        for lb in labels if isinstance(labels, list) else []:
+            if isinstance(lb, dict) and lb.get("anchor"):
                 lb["anchor"] = pt(lb["anchor"])
-        for ra in it.get("right_angles", []) or []:
-            if ra.get("corner"):
+        ras = it.get("right_angles")
+        for ra in ras if isinstance(ras, list) else []:
+            if isinstance(ra, dict) and ra.get("corner"):
                 ra["corner"] = pt(ra["corner"])
     return scene
 
@@ -97,13 +119,19 @@ def _json_request(client, model, system, parts, schema, history=None, max_tokens
         t = text.strip()
         if t.startswith("```"):
             t = t.strip("`").split("\n", 1)[1] if "\n" in t else t
+        plan = None
         try:
-            return json.loads(t), content, usage
+            plan = json.loads(t)
         except ValueError:
             s, e = t.find("{"), t.rfind("}")
             if s >= 0 and e > s:
-                return json.loads(t[s:e + 1]), content, usage
+                try:
+                    plan = json.loads(t[s:e + 1])
+                except ValueError:
+                    plan = None
+        if not isinstance(plan, dict):
             raise RuntimeError("Gemini did not return a plan as JSON")
+        return plan, content, usage
     raise RuntimeError(f"Gemini API rejected the request: {last}")
 
 

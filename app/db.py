@@ -68,7 +68,8 @@ def conn():
         for col, typ in (("admin_instruction", "TEXT"), ("admin_mode", "TEXT"), ("admin_notify", "INTEGER DEFAULT 0"),
                          ("status_before", "TEXT"), ("no_reminders", "INTEGER DEFAULT 0"), ("admin_note", "TEXT"), ("refunded_cents", "INTEGER DEFAULT 0"), ("discount_code", "TEXT"),
                          ("discount_cents", "INTEGER DEFAULT 0"), ("ai_usd", "REAL"), ("paper", "TEXT DEFAULT 'letter'"),
-                      ("mode", "TEXT DEFAULT 'professional'"), ("subjects", "TEXT DEFAULT ''")):
+                      ("mode", "TEXT DEFAULT 'professional'"), ("subjects", "TEXT DEFAULT ''"),
+                      ("ai_retries", "INTEGER DEFAULT 0"), ("ai_wait_until", "REAL"), ("starts", "INTEGER DEFAULT 0")):
             if col not in ocols:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
         pcols = [r[1] for r in c.execute("PRAGMA table_info(payments)")]
@@ -81,6 +82,17 @@ def conn():
             c.execute("ALTER TABLE interest ADD COLUMN read INTEGER DEFAULT 0")
         if "to_addr" not in [r[1] for r in c.execute("PRAGMA table_info(outbox)")]:
             c.execute("ALTER TABLE outbox ADD COLUMN to_addr TEXT")
+        for sql in ("CREATE INDEX IF NOT EXISTS orders_status ON orders(status)",
+                    "CREATE INDEX IF NOT EXISTS orders_created ON orders(created)",
+                    "CREATE INDEX IF NOT EXISTS orders_email ON orders(email)",
+                    "CREATE INDEX IF NOT EXISTS payments_ref ON payments(kind, ref)",
+                    "CREATE INDEX IF NOT EXISTS refunds_ref ON refunds(kind, ref)",
+                    "CREATE INDEX IF NOT EXISTS admin_log_ref ON admin_log(kind, ref)",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS pack_uses_order ON pack_uses(order_id)"):
+            try:
+                c.execute(sql)
+            except sqlite3.Error:          # e.g. old duplicate rows block the unique index; the code checks anyway
+                pass
         _local.c = c
     return c
 
@@ -102,6 +114,18 @@ def update_order(oid, **kw):
     kw["updated"] = time.time()
     cols = ", ".join(f"{k}=?" for k in kw)
     run(f"UPDATE orders SET {cols} WHERE id=?", *kw.values(), oid)
+
+
+def update_order_if(oid, statuses, **kw) -> bool:
+    """Update an order only while its status is one of `statuses`. True if it changed.
+    Used wherever two requests (or a request and the converter) could race."""
+    if isinstance(statuses, str):
+        statuses = (statuses,)
+    kw["updated"] = time.time()
+    cols = ", ".join(f"{k}=?" for k in kw)
+    marks = ",".join("?" * len(statuses))
+    cur = run(f"UPDATE orders SET {cols} WHERE id=? AND status IN ({marks})", *kw.values(), oid, *statuses)
+    return cur.rowcount == 1
 
 
 def add_message(oid: str, role: str, text: str):

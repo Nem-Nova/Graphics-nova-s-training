@@ -72,7 +72,10 @@ def same_site(origin_or_referer: str) -> bool:
     except ValueError:
         return False
     mine = urlsplit(config.PUBLIC_URL)
-    return (u.scheme, u.hostname) == (mine.scheme, mine.hostname) or u.hostname in ("testserver", "localhost", "127.0.0.1")
+    if (u.scheme, u.hostname) == (mine.scheme, mine.hostname):
+        return True
+    local = ("testserver", "localhost", "127.0.0.1")
+    return mine.hostname in local and u.hostname in local      # only when the site itself runs locally (tests, dev)
 
 
 def cross_site_post(method: str, path: str, headers) -> bool:

@@ -19,13 +19,16 @@ NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "Nem@novakovic.biz")
 TEST_EMAIL = os.environ.get("TEST_EMAIL", "").strip().lower()   # only used to skip emails to the test inbox
 # Test orders (free downloads, AI plans shown, no free-proof limit) need the secret test key sent with the order;
 # only its SHA-256 is stored here. Set TEST_KEY_HASH= (empty) in /etc/nova-graphics.env to turn test mode off.
-TEST_KEY_HASH = os.environ.get("TEST_KEY_HASH", "c17497353482ff3f16bdb9538bf5a9554cb5b6eb29f94e54d95cbc25ddda8640").strip().lower()
+TEST_KEY_HASH = os.environ.get("TEST_KEY_HASH", "").strip().lower()
+# Before Dec 2026 the test key's hash was a default in this file. It is carried over once into settings.json
+# (so testing keeps working until the admin turns test mode off on the admin page) and is no longer a default.
+LEGACY_TEST_KEY_HASH = "c17497353482ff3f16bdb9538bf5a9554cb5b6eb29f94e54d95cbc25ddda8640"
 
 MAX_UPLOAD_MB = 150
 MAX_SOURCE_PAGES = 40
 # Free proofs cost Claude credit: cap unpaid pages per visitor/email per day, and all pages site-wide per day.
-FREE_PAGES_PER_DAY = int(os.environ.get("FREE_PAGES_PER_DAY", "60"))
-DAILY_PAGE_CAP = int(os.environ.get("DAILY_PAGE_CAP", "600"))
+FREE_PAGES_PER_DAY = int(os.environ.get("FREE_PAGES_PER_DAY", "10"))
+DAILY_PAGE_CAP = int(os.environ.get("DAILY_PAGE_CAP", "150"))
 WORKERS = int(os.environ.get("WORKERS", "2"))
 BIG_ORDER_PAGES = 9          # orders this size or larger get a "we're working on it" email
 MAX_REVISIONS = 3
