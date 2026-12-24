@@ -124,6 +124,23 @@ def _run(oid):
                 _active.discard(oid)
 
 
+def drop_unprinted_labels(scene) -> list[str]:
+    """School and work pages: remove figure labels the AI says aren't printed on the page (answers filled in,
+    parts or values the print doesn't name). Returns the removed label texts."""
+    gone = []
+    for it in scene.get("items", []):
+        if it.get("type") != "figure" or not it.get("labels"):
+            continue
+        keep = []
+        for lb in it["labels"]:
+            if lb.get("printed", True) is False:
+                gone.append(" ".join((sg.get("text") or sg.get("mathml") or "") for sg in lb.get("segments", [])))
+            else:
+                keep.append(lb)
+        it["labels"] = keep
+    return gone
+
+
 def _has_proof(oid, o) -> bool:
     d = order_dir(oid)
     return bool(o.get("price_cents")) and os.path.exists(os.path.join(d, "tactile.pdf")) \
@@ -264,6 +281,11 @@ def process(oid: str):
             skipped.append({"page": i, "reason": why})
             continue
         workable += 1
+        if mode_kw["mode"] != "personal":
+            dropped = drop_unprinted_labels(scene)
+            if dropped:
+                log.info("order %s page %s: removed %s label(s) not printed on the page: %s", oid, i,
+                         len(dropped), "; ".join(dropped)[:300])
         try:
             refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
             pdf = os.path.join(d, f"out-{i}.pdf")

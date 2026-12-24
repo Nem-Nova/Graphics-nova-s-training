@@ -89,7 +89,8 @@ SCENE_TOOL = {
                     "right_angles": {"type": "array", "items": {"type": "object", "properties": {"corner": POINT}}},
                     "labels": {"type": "array", "items": {"type": "object", "required": ["segments", "anchor"], "properties": {
                         "segments": SEGMENTS,
-                        "anchor": {**POINT, "description": "Point ON the thing the label names: a side's midpoint, inside an angle near its vertex, or on the object."}}}},
+                        "anchor": {**POINT, "description": "Point ON the thing the label names: a side's midpoint, inside an angle near its vertex, or on the object."},
+                        "printed": {"type": "boolean", "description": "true only if these exact words, numbers or symbols are printed on the page for this thing. false if you are supplying them: an answer, a name for a blank the student fills in, a part or value the print doesn't name, or a name the customer gave."}}}},
                 }}},
         },
     },
@@ -367,7 +368,7 @@ def read_page(image_path: str, purpose: str = "", feedback: str = "", previous: 
 
 # Bump when the instructions change in a way that should make old stored plans stale (the instruction text is
 # part of the key anyway; this is for code changes that alter what a plan means).
-PLAN_VERSION = 3
+PLAN_VERSION = 4
 
 
 def _plan_cache_dir():
@@ -600,7 +601,7 @@ def validate_scene(scene: dict, w: int, h: int) -> dict:
                 continue
             a, segs = pt(lb.get("anchor")), _segments(lb.get("segments"), 300)
             if a is not None and segs:
-                labels.append({"segments": segs, "anchor": a})
+                labels.append({"segments": segs, "anchor": a, "printed": lb.get("printed") is not False})
         ras = []
         for r in (it.get("right_angles") if isinstance(it.get("right_angles"), list) else [])[:100]:
             c = pt(r.get("corner")) if isinstance(r, dict) else None

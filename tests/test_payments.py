@@ -185,3 +185,21 @@ def test_failed_change_request_keeps_the_proof(site):
     finally:
         jobs.process = real
     assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "proof"
+
+
+def test_unprinted_labels_removed_on_school_pages_only():
+    from app import jobs
+    scene = {"items": [{"type": "figure", "labels": [
+        {"segments": [{"text": "nucleus"}], "anchor": [1, 1], "printed": True},
+        {"segments": [{"text": "mitochondria"}], "anchor": [2, 2], "printed": False},
+        {"segments": [{"text": "wall"}], "anchor": [3, 3]}]}]}
+    assert jobs.drop_unprinted_labels(scene) == ["mitochondria"]
+    assert [lb["segments"][0]["text"] for lb in scene["items"][0]["labels"]] == ["nucleus", "wall"]
+
+
+def test_validate_keeps_printed_flag():
+    from app import ai
+    sc = ai.validate_scene({"items": [{"type": "figure", "graph_type": "biology", "shapes": [
+        {"kind": "line", "points": [[10, 10], [200, 200]]}], "labels": [
+        {"segments": [{"text": "x"}], "anchor": [50, 50], "printed": False}]}]}, 400, 400)
+    assert sc["items"][0]["labels"][0]["printed"] is False

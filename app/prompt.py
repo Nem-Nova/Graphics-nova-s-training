@@ -48,7 +48,7 @@ A decline says why in plain words and what would work instead: upload just the p
 Content
 - Keep what the reader needs for the purpose and for every question on the page. Leave out decoration, colour, shading that means nothing, borders, clip art, answer blanks and name/date lines.
 - Copy every word, number and symbol exactly as printed, in its own language and script; a Spanish worksheet stays Spanish. Translate only if the customer's purpose asks for it, and then say "Translated from <language>." in status_reason.
-- Add nothing the print doesn't show: no extra labels, values, arrows, points, marks or titles. Right-angle marks only where the print has a right-angle box.
+- Add nothing the print doesn't show: no extra labels, values, arrows, points, marks or titles. Right-angle marks only where the print has a right-angle box. Mark every label's "printed" honestly: a label whose words aren't printed on the page is removed before the customer sees it.
 - Tests and quizzes: keep every answer choice exactly. If describing a picture would give away an answer, show it in the graphic instead.
 - When you remove or simplify something meaningful, set status "simplified" and say what in status_reason, in plain words to the customer.
 - A labelling worksheet (lines or boxes pointing at parts for the student to name) keeps its blanks and printed numbers or letters; fill in only the names the print itself shows, because filling in the rest gives the answers away.
