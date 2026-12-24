@@ -286,6 +286,8 @@ def process(oid: str):
             if dropped:
                 log.info("order %s page %s: removed %s label(s) not printed on the page: %s", oid, i,
                          len(dropped), "; ".join(dropped)[:300])
+                scene["_dropped_labels"] = dropped
+                json.dump(scene, open(scene_path, "w"))      # the saved plan is what is drawn
         try:
             refined, rep = refine_scene(json.loads(json.dumps(scene)), prepared)
             pdf = os.path.join(d, f"out-{i}.pdf")

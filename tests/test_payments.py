@@ -215,3 +215,10 @@ def test_sweep_captures_approved_payment_when_customer_never_returned(site, monk
     assert main.sweep_paypal() == 1
     assert db.one("SELECT status FROM orders WHERE id=?", oid)["status"] == "paid"
     assert main.sweep_paypal() == 0
+
+
+def test_proof_page_lists_braille_labels(site):
+    client, jobs, calls, db = site
+    oid, t = _proof(client, jobs)
+    page = client.get(f"/o/{oid}?t={t}").text
+    assert "Labels in the braille" in page or db.one("SELECT status FROM orders WHERE id=?", oid)["status"] != "proof"

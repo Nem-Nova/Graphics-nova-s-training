@@ -745,6 +745,30 @@ async def create_order(request: Request, files: list[UploadFile] = File(default=
     return RedirectResponse(f"/o/{oid}?t={token}&new=1", status_code=303)
 
 
+def proof_words(oid: str, pages: int) -> list[dict]:
+    """The words in each page's braille (titles and drawing labels), so a customer who can't see the preview
+    can check them before paying."""
+    from app.braille import _seg_plain
+    out = []
+    for i in range(1, (pages or 0) + 1):
+        try:
+            sc = json.load(open(os.path.join(jobs.order_dir(oid), f"scene-{i}.json")))
+        except (OSError, ValueError):
+            continue
+        if sc.get("status") == "not_workable":
+            continue
+        labels = []
+        for it in sc.get("items", []):
+            if it.get("type") == "figure":
+                for lb in it.get("labels", []):
+                    w = "".join(_seg_plain(sg) for sg in lb.get("segments", [])).strip()
+                    if w and w not in labels:
+                        labels.append(w)
+        if labels or sc.get("title"):
+            out.append({"page": i, "title": sc.get("title") or "", "labels": labels[:80]})
+    return out
+
+
 @app.get("/o/{oid}", response_class=HTMLResponse)
 def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str = ""):
     o = get_order(oid, t)
@@ -757,7 +781,8 @@ def order_page(request: Request, oid: str, t: str = "", new: int = 0, msg: str =
                 notes=json.loads(o["notes"] or "[]"), packs=config.PACKS, test=is_test(o),
                 skipped=json.loads(o.get("skipped") or "[]") if o["status"] == "proof" else [],
                 link=f"{config.PUBLIC_URL}/o/{oid}?t={t}", discount=discounts.get(o.get("discount_code") or ""),
-                off=discounts.order_discount(o), total=discounts.final_cents(o))
+                off=discounts.order_discount(o), total=discounts.final_cents(o),
+                words=proof_words(oid, o.get("source_pages")) if o["status"] == "proof" else [])
 
 
 @app.get("/o/{oid}/scene/{n}.json")
